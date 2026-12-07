@@ -37,6 +37,16 @@ than one display connected, each display has its own entry and its own layout.
   equal sides around a wider middle, select the two sides. **Remove
   Constraints** lets the selected zones go. A choice that cannot be met (one
   zone inside another, or contradicting another constraint) is greyed out.
+- **Aspect Ratio** holds the selected zones to a width-to-height ratio
+  (16:9, 4:3, 1:1 and others, or type your own as `5:4` or `1.85`). The ratio
+  is in pixels, so the same layout gives the zone a different share of each
+  display: it is worked out for the display a window is dropped on. Dragging
+  a line of such a zone moves the lines that keep its ratio.
+- A choice that conflicts with constraints already set is greyed out and
+  says which ones are in the way. If a layout's constraints cannot all hold
+  on a particular display (a 16:9 zone at full height on a 16:10 screen), the
+  window says so for that display, marks the zones, and the layout is used
+  there as it was last arranged.
 - Each zone shows its share of the screen and its size in pixels on the
   display being arranged.
 - Add, duplicate, rename and delete layouts in the list on the left.
