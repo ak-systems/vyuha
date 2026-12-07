@@ -159,6 +159,7 @@ final class SyncEngine: ObservableObject {
             request.httpBody = try JSONSerialization.data(withJSONObject: ["document": ["schema": 1, "library": library]])
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        for (field, value) in Self.device { request.setValue(value, forHTTPHeaderField: field) }
         for attempt in 0..<2 {
             request.setValue("Bearer \(try await account.accessToken(fresh: attempt > 0))", forHTTPHeaderField: "Authorization")
             let (data, response) = try await Account.send(request, what: "The sync server")
@@ -177,6 +178,25 @@ final class SyncEngine: ObservableObject {
         }
         throw AccountError.server("The sync server did not accept this sign-in.")
     }
+
+    // MARK: This computer
+
+    /// What tells the server which computer is syncing, so the account can
+    /// show which ones have the latest layouts: an id made once for this
+    /// installation, the computer's name, and the app's version.
+    static let device: [(String, String)] = {
+        let defaults = UserDefaults.standard
+        let key = "deviceID"
+        let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+        defaults.set(id.uuidString, forKey: key)
+        let name = Host.current().localizedName ?? "Mac"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return [
+            ("X-Vyuha-Device", id.uuidString.lowercased()),
+            ("X-Vyuha-Device-Name", name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "Mac"),
+            ("X-Vyuha-App", version),
+        ]
+    }()
 
     // MARK: What was agreed
 

@@ -97,6 +97,10 @@ answers:
   body is `{"document": …}`; replies carry `{"version", "updatedAt",
   "document"}`. A `PUT` sends `If-Match: "<version>"`, or `If-None-Match: *`
   for the first copy, and gets `412` with the current copy when it has moved.
+  Each request also names the computer, so a server can show which ones
+  have the latest copy: `X-Vyuha-Device` (an id made once per installation),
+  `X-Vyuha-Device-Name` (percent-encoded) and `X-Vyuha-App` (the version).
+  A server may ignore them.
 
 ## Install
 
