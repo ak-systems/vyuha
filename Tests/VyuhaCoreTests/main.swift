@@ -254,9 +254,12 @@ do {
     l.moveColumnDivider(0, to: 0.2)
     check(close(l.columns, [0.2, 0.2, 0.3, 0.3]), "dragging inside a pair resizes the pair: \(l.columns)")
 
+    check(l.sizeGroups(.width).count == 2 && l.sizeGroups(.width)[0][0].start == 0, "two groups, in order: \(l.sizeGroups(.width))")
     // Joining the two pairs makes every column equal.
     check(l.setSameSize([l.zones[1], l.zones[2]], axis: .width), "the pairs joined")
     check(close(l.columns, [0.25, 0.25, 0.25, 0.25]), "pairs joined means all equal: \(l.columns)")
+    check(l.sizeGroups(.width) == [(0..<4).map { Span(start: $0, length: 1) }], "one group of all four: \(l.sizeGroups(.width))")
+    check(l.sizeGroups(.height) == [[Span(start: 0, length: 1), Span(start: 2, length: 1)]], "and one of the two rows")
     check(l.linked(to: l.zones[0], axis: .width).contains(l.zones[3]), "linked through the others")
     check(!l.canSetSameSize([l.zones[0], l.zones[3]], axis: .width), "so there is nothing more to hold")
     let fixed = l.columns
