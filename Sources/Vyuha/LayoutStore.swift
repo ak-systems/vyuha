@@ -32,12 +32,15 @@ final class LayoutStore: ObservableObject {
         }
     }
 
-    var active: Layout { library.active }
+    /// The layout a display uses: its own, or the one chosen most recently.
+    func layout(forDisplay key: String) -> Layout {
+        library.layout(forDisplay: key)
+    }
 
-    func activate(_ id: UUID) {
-        guard library.layouts.contains(where: { $0.id == id }) else { return }
-        library.activeID = id
-        scheduleSave()
+    func assign(_ id: UUID, toDisplay key: String) {
+        let before = library
+        library.assign(id, toDisplay: key)
+        if library != before { scheduleSave() }
     }
 
     func update(_ id: UUID, _ change: (inout Layout) -> Void) {
@@ -60,12 +63,18 @@ final class LayoutStore: ObservableObject {
         return layout.id
     }
 
+    /// Adds a suggested layout to the end of the list.
+    func add(_ suggestion: Layout) -> UUID {
+        var layout = suggestion
+        layout.id = UUID()
+        library.layouts.append(layout)
+        scheduleSave()
+        return layout.id
+    }
+
     /// The last layout cannot be removed. Returns the layout to select next.
     func remove(_ id: UUID) -> UUID? {
-        guard library.layouts.count > 1, let index = library.layouts.firstIndex(where: { $0.id == id }) else { return id }
-        library.layouts.remove(at: index)
-        let next = library.layouts[min(index, library.layouts.count - 1)].id
-        if library.activeID == id { library.activeID = next }
+        guard let next = library.remove(id) else { return id }
         scheduleSave()
         return next
     }
