@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = LayoutStore()
     private lazy var monitor = DragMonitor(store: store)
     private let editor = LayoutEditorWindow()
+    private let updater = Updater()
     private var statusItem: NSStatusItem!
     private var needsPermission = true
     private var permissionTimer: Timer?
@@ -23,6 +24,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AXIsProcessTrustedWithOptions(prompt)
         startWhenTrusted()
         watchForReplacement()
+
+        // Quietly, now and once a day: the menu then offers the update.
+        updater.check { _ in }
+        Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in self?.updater.check { _ in } }
+    }
+
+    @objc private func checkForUpdates() {
+        updater.check { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .current:
+                self.tell("Vyuha is up to date", "Version \(self.updater.version) is the latest.")
+            case .available(let version, _):
+                let alert = NSAlert()
+                alert.messageText = "Vyuha \(version) is available"
+                alert.informativeText = "You have \(self.updater.version)."
+                alert.addButton(withTitle: "Update")
+                alert.addButton(withTitle: "Later")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn { self.installUpdate() }
+            case .failed(let reason):
+                self.tell("Could not check for updates", reason)
+            }
+        }
+    }
+
+    /// Through Homebrew when it installed this copy; otherwise the release
+    /// page, to install by hand.
+    @objc private func installUpdate() {
+        guard Updater.homebrew != nil else {
+            NSWorkspace.shared.open(Updater.releasePage)
+            return
+        }
+        updater.install { [weak self] failure in
+            // On success there is nothing to say: the app restarts into the new copy.
+            if let failure { self?.tell("Could not update Vyuha", failure) }
+        }
+    }
+
+    private func tell(_ message: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     /// An upgrade swaps the bundle under the running app, and Homebrew cannot
@@ -33,7 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let launched = Self.identity(of: executable)
         var pending: FileIdentity?
         var missing = 0
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            // An update of our own is still running Homebrew: let it finish.
+            if self?.updater.isInstalling == true { return }
             guard let current = Self.identity(of: executable) else {
                 // Mid-upgrade the bundle is briefly absent: only a lasting absence is an uninstall.
                 missing += 1
@@ -177,6 +225,16 @@ extension AppDelegate: NSMenuDelegate {
         _ = add("Enabled", #selector(toggleEnabled), on: monitor.enabled)
         _ = add("Launch at Login", #selector(toggleLaunchAtLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Version \(updater.version)", action: nil, keyEquivalent: "").isEnabled = false
+        if updater.isInstalling {
+            menu.addItem(withTitle: "Updating…", action: nil, keyEquivalent: "").isEnabled = false
+        } else if let version = updater.available {
+            _ = add("Update to \(version)", #selector(installUpdate))
+        } else if updater.isChecking {
+            menu.addItem(withTitle: "Checking for Updates…", action: nil, keyEquivalent: "").isEnabled = false
+        } else {
+            _ = add("Check for Updates…", #selector(checkForUpdates))
+        }
         menu.addItem(withTitle: "Quit Vyuha", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 }

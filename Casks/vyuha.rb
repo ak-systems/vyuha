@@ -2,7 +2,7 @@
 # builds and publishes v<version>. No checksum, because the build happens
 # after this file is merged; the download is HTTPS from this repository.
 cask "vyuha" do
-  version "0.6.0"
+  version "0.7.0"
   sha256 :no_check
 
   url "https://github.com/ak-systems/vyuha/releases/download/v#{version}/Vyuha-#{version}.zip"

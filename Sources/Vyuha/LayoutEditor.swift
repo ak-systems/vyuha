@@ -226,6 +226,9 @@ struct LayoutEditorView: View {
                 .foregroundColor(.secondary)
         }
         .padding(20)
+        // A click on nothing in particular lets the selection go.
+        .contentShape(Rectangle())
+        .onTapGesture { zones = [] }
     }
 
     /// For the selected zones: hold them to the same width or height or to a
@@ -235,7 +238,7 @@ struct LayoutEditorView: View {
     private func constraintBar(_ layout: Layout, edit: @escaping ((inout Layout) -> Void) -> Void) -> some View {
         let group = zones.filter(layout.zones.contains)
         if group.isEmpty {
-            Text("Click a zone to select it and Shift-click to select more, then keep them the same width or height, or set an aspect ratio.")
+            Text("Click a zone to select it and Command-click to select more, then keep them the same width or height, or set an aspect ratio.")
                 .font(.callout)
                 .foregroundColor(.secondary)
         } else {
@@ -471,7 +474,7 @@ struct LayoutCanvas: View {
                 }
             }
             .coordinateSpace(name: Self.space)
-            .background(RightClick { point in
+            .background(RightClick(elsewhere: { menu = nil }) { point in
                 guard let index = layout.zoneIndex(column: cell(at: point, size).column, row: cell(at: point, size).row) else { return }
                 let zone = layout.zones[index]
                 // As in Finder: a right-click outside the selection moves it.
@@ -657,9 +660,10 @@ struct LayoutCanvas: View {
             .frame(width: max(rect.width, 1), height: max(rect.height, 1))
             .contentShape(Rectangle())
             .position(x: rect.midX, y: rect.midY)
-            .onTapGesture(count: 2) { edit { $0.splitIntoCells(zone) } }
+            // One tap gesture only: with a double-click gesture beside it, every
+            // click would wait out the double-click time before selecting.
             .onTapGesture {
-                // Shift or Command adds to the selection, or takes away.
+                // Command (or Shift) adds to the selection, or takes away.
                 if NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
                     selected = selected == [zone] ? [] : [zone]
                 } else if let index = selected.firstIndex(of: zone) {
@@ -827,14 +831,25 @@ private struct CursorRect: NSViewRepresentable {
 /// rather than sit in front of the drawing, where it would take the ordinary
 /// clicks and drags as well.
 private struct RightClick: NSViewRepresentable {
+    /// A click of any kind in the window but outside the view.
+    let elsewhere: () -> Void
     let action: (CGPoint) -> Void
+
+    init(elsewhere: @escaping () -> Void, action: @escaping (CGPoint) -> Void) {
+        self.elsewhere = elsewhere
+        self.action = action
+    }
 
     func makeNSView(context: Context) -> Catcher { Catcher() }
 
-    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.action = action
+        view.elsewhere = elsewhere
+    }
 
     final class Catcher: NSView {
         var action: ((CGPoint) -> Void)?
+        var elsewhere: (() -> Void)?
         private var monitor: Any?
 
         override var isFlipped: Bool { true }
@@ -845,10 +860,13 @@ private struct RightClick: NSViewRepresentable {
             stop()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
-                guard let self, event.window === self.window,
-                      event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
+                guard let self, event.window === self.window else { return event }
                 let point = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(point) else { return event }
+                guard self.bounds.contains(point) else {
+                    self.elsewhere?()
+                    return event
+                }
+                guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
                 self.action?(point)
                 return nil
             }
