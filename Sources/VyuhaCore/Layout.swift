@@ -58,12 +58,23 @@ public struct Span: Codable, Equatable, Hashable {
     }
 }
 
-/// "These tracks together are as wide (or tall) as those." Set from a zone
-/// (`a`) to another zone (`b`), and holds both ways.
+/// "These tracks together are as wide (or tall) as those": the tracks of one
+/// zone and of another. Holds both ways.
 public struct SizeConstraint: Codable, Equatable, Hashable {
     public var axis: Axis
     public var a: Span
     public var b: Span
+
+    public init(axis: Axis, a: Span, b: Span) {
+        self.axis = axis
+        self.a = a
+        self.b = b
+    }
+
+    /// The same whichever of the two it was set from.
+    var unordered: SizeConstraint {
+        a.start <= b.start ? self : SizeConstraint(axis: axis, a: b, b: a)
+    }
 }
 
 /// A named arrangement of zones: column and row tracks with relative sizes,
@@ -85,22 +96,16 @@ public struct Layout: Codable, Equatable, Identifiable {
     public private(set) var rows: [Double]
     /// Covers every cell exactly once, in reading order.
     public private(set) var zones: [Zone]
-    /// Keep the left and right (top and bottom) tracks the same size.
-    public private(set) var mirrorColumns: Bool
-    public private(set) var mirrorRows: Bool
     /// Zones held to the same width or height as another. The track sizes
-    /// always satisfy every one of these, and the mirror switches.
+    /// always satisfy every one of these.
     public private(set) var constraints: [SizeConstraint]
 
-    public init(id: UUID = UUID(), name: String, columns: [Double], rows: [Double], zones: [Zone]? = nil,
-                mirrorColumns: Bool = false, mirrorRows: Bool = false) {
+    public init(id: UUID = UUID(), name: String, columns: [Double], rows: [Double], zones: [Zone]? = nil) {
         self.id = id
         self.name = name
         self.columns = Self.normalised(columns)
         self.rows = Self.normalised(rows)
         self.zones = Self.sorted(zones ?? Self.cells(columns: columns.count, rows: rows.count))
-        self.mirrorColumns = mirrorColumns
-        self.mirrorRows = mirrorRows
         self.constraints = []
     }
 
@@ -109,7 +114,16 @@ public struct Layout: Codable, Equatable, Identifiable {
         self.init(name: name, columns: Array(repeating: 1, count: columns), rows: Array(repeating: 1, count: rows))
     }
 
-    /// Files written before constraints existed have no such key.
+    private enum CodingKeys: String, CodingKey {
+        case id, name, columns, rows, zones, constraints
+        /// Read only: see `init(from:)`.
+        case mirrorColumns, mirrorRows
+    }
+
+    /// Files written before constraints existed have no such key. Older
+    /// files have "mirror" switches instead, which kept the tracks the same
+    /// size left and right (top and bottom): they become constraints between
+    /// the zones on those tracks.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -117,9 +131,26 @@ public struct Layout: Codable, Equatable, Identifiable {
         columns = try container.decode([Double].self, forKey: .columns)
         rows = try container.decode([Double].self, forKey: .rows)
         zones = try container.decode([Zone].self, forKey: .zones)
-        mirrorColumns = try container.decode(Bool.self, forKey: .mirrorColumns)
-        mirrorRows = try container.decode(Bool.self, forKey: .mirrorRows)
         constraints = try container.decodeIfPresent([SizeConstraint].self, forKey: .constraints) ?? []
+        for (key, axis) in [(CodingKeys.mirrorColumns, Axis.width), (.mirrorRows, .height)]
+        where try container.decodeIfPresent(Bool.self, forKey: key) == true {
+            let count = tracks(axis).count
+            for track in 0..<(count / 2) {
+                let pair = SizeConstraint(axis: axis, a: Span(start: track, length: 1), b: Span(start: count - 1 - track, length: 1))
+                if !constraints.contains(pair) { constraints.append(pair) }
+            }
+            pruneConstraints()
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(columns, forKey: .columns)
+        try container.encode(rows, forKey: .rows)
+        try container.encode(zones, forKey: .zones)
+        try container.encode(constraints, forKey: .constraints)
     }
 
     // MARK: Geometry
@@ -183,8 +214,8 @@ public struct Layout: Codable, Equatable, Identifiable {
     }
 
     /// Moves the boundary after column `index` to `position` (a fraction from
-    /// the left). Other boundaries move only as far as the mirror switch and
-    /// the constraints make them, and the move stops where a track would
+    /// the left). Other boundaries move only as far as the constraints make
+    /// them, and the move stops where a track would
     /// become too small. A boundary they pin in place does not move.
     public mutating func moveColumnDivider(_ index: Int, to position: Double) {
         columns = moved(columns, axis: .width, divider: index, to: position) ?? columns
@@ -192,24 +223,6 @@ public struct Layout: Codable, Equatable, Identifiable {
 
     public mutating func moveRowDivider(_ index: Int, to position: Double) {
         rows = moved(rows, axis: .height, divider: index, to: position) ?? rows
-    }
-
-    public mutating func setMirrorColumns(_ on: Bool) {
-        mirrorColumns = on
-        settle(.width)
-    }
-
-    public mutating func setMirrorRows(_ on: Bool) {
-        mirrorRows = on
-        settle(.height)
-    }
-
-    /// Equal tracks, as far as the constraints allow.
-    public mutating func equalise() {
-        columns = Self.normalised(Array(repeating: 1, count: columns.count))
-        rows = Self.normalised(Array(repeating: 1, count: rows.count))
-        settle(.width)
-        settle(.height)
     }
 
     /// Merges everything between two cells into one zone. The merged
@@ -284,12 +297,6 @@ public struct Layout: Codable, Equatable, Identifiable {
                 return SizeConstraint(axis: axis, a: widened(constraint.a), b: widened(constraint.b))
             }
             setTracks(sizes, axis)
-            // A split on one side only is no longer a mirror image. Leave the
-            // tracks where the split put them and let go of the switch,
-            // rather than drag the other boundaries to restore the symmetry.
-            if !satisfiesEquations(axis) {
-                if axis == .width { mirrorColumns = false } else { mirrorRows = false }
-            }
         }
         zones = Self.sorted(zones)
         pruneConstraints()
@@ -311,52 +318,64 @@ public struct Layout: Codable, Equatable, Identifiable {
 
     // MARK: Constraints
 
-    /// Holds `zone` to the same width (or height) as `other`, replacing any
-    /// zone it was held to before; `nil` frees it. The tracks move the least
-    /// they can to make it so. Returns false, changing nothing, when the two
-    /// cannot be equal: one lies inside the other, it contradicts another
+    /// Holds the zones to the same width (or height) as each other. The
+    /// tracks move the least they can to make it so. Returns false, changing
+    /// nothing, when they cannot be equal: fewer than two of them differ in
+    /// their tracks, one lies inside another, it contradicts another
     /// constraint, or a track would have to become too small.
     @discardableResult
-    public mutating func setSameSize(_ zone: Zone, as other: Zone?, axis: Axis) -> Bool {
-        guard zones.contains(zone) else { return false }
-        var trial = self
-        trial.constraints.removeAll { $0.axis == axis && $0.a == zone.span(axis) }
-        if let other {
-            guard zones.contains(other), other.span(axis) != zone.span(axis) else { return false }
-            trial.constraints.append(SizeConstraint(axis: axis, a: zone.span(axis), b: other.span(axis)))
-            guard let solved = trial.solved(axis) else { return false }
-            trial.setTracks(solved, axis)
+    public mutating func setSameSize(_ group: [Zone], axis: Axis) -> Bool {
+        var spans: [Span] = []
+        for zone in group {
+            guard zones.contains(zone) else { return false }
+            if !spans.contains(zone.span(axis)) { spans.append(zone.span(axis)) }
         }
+        guard spans.count >= 2 else { return false }
+        var trial = self
+        for span in spans.dropFirst() where !trial.linkedSpans(spans[0], axis).contains(span) {
+            trial.constraints.append(SizeConstraint(axis: axis, a: spans[0], b: span))
+        }
+        guard trial.constraints != constraints else { return true } // held equal already
+        guard let solved = trial.solved(axis) else { return false }
+        trial.setTracks(solved, axis)
         self = trial
         return true
     }
 
-    /// The zone that `zone` was set to match on this axis, if any.
-    public func target(of zone: Zone, axis: Axis) -> Zone? {
-        guard let constraint = constraints.first(where: { $0.axis == axis && $0.a == zone.span(axis) }) else { return nil }
-        return zones.first { $0.span(axis) == constraint.b }
+    /// True when holding them equal is possible and not so already.
+    public func canSetSameSize(_ group: [Zone], axis: Axis) -> Bool {
+        var trial = self
+        return trial.setSameSize(group, axis: axis) && trial.constraints != constraints
     }
 
-    /// Every zone held to the same size as `zone` on this axis, whichever of
-    /// the two the constraint was set from.
+    /// Drops every constraint on the zones' widths (or heights). The tracks
+    /// stay where they are.
+    public mutating func free(_ group: [Zone], axis: Axis) {
+        let spans = Set(group.map { $0.span(axis) })
+        constraints.removeAll { $0.axis == axis && (spans.contains($0.a) || spans.contains($0.b)) }
+    }
+
+    /// Every zone held to the same size as `zone` on this axis, directly or
+    /// through others.
     public func linked(to zone: Zone, axis: Axis) -> [Zone] {
         let span = zone.span(axis)
-        let spans = constraints.filter { $0.axis == axis }.compactMap { c -> Span? in
-            c.a == span ? c.b : (c.b == span ? c.a : nil)
-        }
+        let spans = linkedSpans(span, axis).subtracting([span])
         return zones.filter { spans.contains($0.span(axis)) }
     }
 
-    /// The zones `zone` could be held equal to on this axis: those covering
-    /// different tracks, for which the result is possible.
-    public func candidates(for zone: Zone, axis: Axis) -> [Zone] {
-        var seen = Set<Span>()
-        return zones.filter { other in
-            let span = other.span(axis)
-            guard span != zone.span(axis), seen.insert(span).inserted else { return false }
-            var trial = self
-            return trial.setSameSize(zone, as: other, axis: axis)
+    /// The tracks held equal to `span`, itself included.
+    private func linkedSpans(_ span: Span, _ axis: Axis) -> Set<Span> {
+        var group: Set<Span> = [span]
+        var grew = true
+        while grew {
+            grew = false
+            for constraint in constraints where constraint.axis == axis
+                && group.contains(constraint.a) != group.contains(constraint.b) {
+                group.formUnion([constraint.a, constraint.b])
+                grew = true
+            }
         }
+        return group
     }
 
     /// True when the tracks are sane, the zones cover every cell exactly
@@ -386,7 +405,7 @@ public struct Layout: Codable, Equatable, Identifiable {
     // MARK: Solving
     //
     // Everything is done on the interior track boundaries x₁ … xₙ₋₁ (the
-    // outer two are fixed at 0 and 1). Mirroring and "same size" are linear
+    // outer two are fixed at 0 and 1). "Same size" constraints are linear
     // equations in them, and a change is the smallest move of the boundaries
     // that satisfies the equations: a boundary nothing ties down stays where
     // it is, which is how a splitter is expected to behave.
@@ -401,15 +420,6 @@ public struct Layout: Codable, Equatable, Identifiable {
     private func equations(_ axis: Axis) -> [Equation] {
         let n = tracks(axis).count
         var result: [Equation] = []
-        if axis == .width ? mirrorColumns : mirrorRows {
-            for k in 1..<max(n, 1) where k <= n - k {
-                var equation = Equation(unknowns: n - 1) // x_k + x_(n-k) = 1
-                equation.add(1, atEdge: k, of: n)
-                equation.add(1, atEdge: n - k, of: n)
-                equation.constant += 1
-                result.append(equation)
-            }
-        }
         for constraint in constraints where constraint.axis == axis {
             var equation = Equation(unknowns: n - 1) // (a.end - a.start) - (b.end - b.start) = 0
             equation.add(1, atEdge: constraint.a.end, of: n)
@@ -432,13 +442,8 @@ public struct Layout: Codable, Equatable, Identifiable {
         return result.allSatisfy { $0 >= Self.minTrack - 1e-9 } ? result : nil
     }
 
-    private func satisfiesEquations(_ axis: Axis) -> Bool {
-        guard let solved = solved(axis) else { return false }
-        return zip(solved, tracks(axis)).allSatisfy { abs($0 - $1) < 1e-9 }
-    }
-
     /// Brings one axis back in line after a change. If the constraints can no
-    /// longer be met they are dropped, then the mirror switch, and as a last
+    /// longer be met they are dropped, and as a last
     /// resort the tracks are made equal: the layout is never left broken.
     private mutating func settle(_ axis: Axis) {
         pruneConstraints()
@@ -625,8 +630,11 @@ public extension Layout {
 
     /// A half-width middle at full height between two stacked quarters.
     private static var wideCentre: Layout {
-        var wide = Layout(name: "Wide Centre", columns: [1, 2, 1], rows: [1, 1], mirrorColumns: true, mirrorRows: true)
+        var wide = Layout(name: "Wide Centre", columns: [1, 2, 1], rows: [1, 1])
         wide.merge(from: (1, 0), to: (1, 1))
+        let corner = { (column: Int, row: Int) in wide.zones.first { $0.column == column && $0.row == row }! }
+        wide.setSameSize([corner(0, 0), corner(2, 0)], axis: .width)
+        wide.setSameSize([corner(0, 0), corner(0, 1)], axis: .height)
         return wide
     }
 
@@ -659,8 +667,7 @@ public extension Layout {
     /// True when the two divide the screen the same way, whatever they are
     /// called.
     func sameArrangement(as other: Layout) -> Bool {
-        zones == other.zones && constraints == other.constraints
-            && mirrorColumns == other.mirrorColumns && mirrorRows == other.mirrorRows
+        zones == other.zones && Set(constraints.map(\.unordered)) == Set(other.constraints.map(\.unordered))
             && columns.count == other.columns.count && rows.count == other.rows.count
             && zip(columns, other.columns).allSatisfy { abs($0 - $1) < 1e-6 }
             && zip(rows, other.rows).allSatisfy { abs($0 - $1) < 1e-6 }

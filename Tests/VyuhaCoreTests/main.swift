@@ -101,8 +101,8 @@ do {
     let third = 1.0 / 3
     check(close(l.columns, [0.2, 2 * third - 0.2, third]), "unmirrored: only the two neighbours change: \(l.columns)")
 
-    l.setMirrorColumns(true)
-    check(abs(l.columns[0] - l.columns[2]) < 1e-9, "mirroring evens out the sides: \(l.columns)")
+    check(l.setSameSize([l.zones[0], l.zones[2]], axis: .width), "the sides held equal")
+    check(abs(l.columns[0] - l.columns[2]) < 1e-9, "which evens them out: \(l.columns)")
     l.moveColumnDivider(0, to: 0.2)
     check(close(l.columns, [0.2, 0.6, 0.2]), "mirrored: the right side follows: \(l.columns)")
     l.moveColumnDivider(1, to: 0.7)
@@ -113,16 +113,17 @@ do {
     l.moveColumnDivider(0, to: 0.0)
     check(close(l.columns, [0.05, 0.9, 0.05]), "the sides keep the minimum width: \(l.columns)")
 
-    l.setMirrorRows(true)
+    l.setSameSize([l.zones[0], l.zones[3]], axis: .height)
     let rows = l.rows
     l.moveRowDivider(0, to: 0.3)
-    check(l.rows == rows, "a divider on the centre line does not move when mirrored")
-    l.setMirrorRows(false)
+    check(l.rows == rows, "the line between two rows held equal does not move")
+    l.free([l.zones[0]], axis: .height)
     l.moveRowDivider(0, to: 0.3)
     check(close(l.rows, [0.3, 0.7]), "and moves when not: \(l.rows)")
 
     var four = Layout(name: "f", columns: 4, rows: 1)
-    four.setMirrorColumns(true)
+    four.setSameSize([four.zones[0], four.zones[3]], axis: .width)
+    four.setSameSize([four.zones[1], four.zones[2]], axis: .width)
     four.moveColumnDivider(0, to: 0.1)
     check(close(four.columns, [0.1, 0.4, 0.4, 0.1]), "four columns mirrored: \(four.columns)")
     four.moveColumnDivider(0, to: 0.9)
@@ -131,8 +132,9 @@ do {
     check(close(four.columns, [0.45, 0.05, 0.05, 0.45]), "a divider that does not exist is ignored")
     check(four.isValid, "still valid")
 
-    four.equalise()
-    check(close(four.columns, [0.25, 0.25, 0.25, 0.25]), "equalise")
+    four.moveColumnDivider(0, to: 0.1)
+    check(four.setSameSize(four.zones, axis: .width), "all four held equal")
+    check(close(four.columns, [0.25, 0.25, 0.25, 0.25]), "come out equal: \(four.columns)")
 }
 
 // MARK: Merging and splitting
@@ -169,14 +171,13 @@ do {
     check(l.rows.count == 3 && l.isValid, "a row added: \(l.zones)")
     check(l.zones.contains(Zone(column: 1, row: 0, rowSpan: 2)), "the span is kept")
     check(l.zones.contains(Zone(column: 1, row: 2)), "the new row gets its own cells")
-    check(abs(l.rows[0] - l.rows[2]) < 1e-9, "still mirrored")
+    check(abs(l.rows[0] - l.rows[1]) < 1e-9, "the two rows held equal still are: \(l.rows)")
 
     l.setRowCount(1)
     check(l.rows == [1] && l.isValid && l.zones.count == 3, "rows removed, the span clipped: \(l.zones)")
 
     l.setColumnCount(2)
     check(l.columns.count == 2 && l.isValid && l.zones.count == 2, "a column removed: \(l.zones)")
-    check(close(l.columns, [0.5, 0.5]), "mirrored columns come out equal: \(l.columns)")
 
     l.setColumnCount(99)
     check(l.columns.count == Layout.maxColumns && l.isValid, "clamped to the maximum")
@@ -190,10 +191,10 @@ do {
     // Like mirroring, but chosen zone by zone.
     var l = Layout(name: "c", columns: 3, rows: 2)
     let left = l.zones[0], middle = l.zones[1], right = l.zones[2]
-    check(l.setSameSize(left, as: right, axis: .width), "left as wide as right")
-    check(l.target(of: left, axis: .width) == right, "the target is recorded")
-    check(l.target(of: right, axis: .width) == nil, "only on the zone it was set from")
-    check(l.linked(to: right, axis: .width).contains(left), "but it shows on both")
+    check(l.canSetSameSize([left, right], axis: .width), "offered while it would change something")
+    check(l.setSameSize([left, right], axis: .width), "left as wide as right")
+    check(l.constraints.count == 1 && !l.canSetSameSize([right, left], axis: .width), "and not offered twice")
+    check(l.linked(to: right, axis: .width).contains(left) && l.linked(to: left, axis: .width).contains(right), "it shows on both")
     check(l.linked(to: middle, axis: .width).isEmpty, "and not on the others")
     l.moveColumnDivider(0, to: 0.2)
     check(close(l.columns, [0.2, 0.6, 0.2]), "the right side follows the left: \(l.columns)")
@@ -202,7 +203,7 @@ do {
     l.moveColumnDivider(0, to: 0.6)
     check(close(l.columns, [0.475, 0.05, 0.475]), "stopping at the minimum: \(l.columns)")
 
-    check(l.setSameSize(left, as: nil, axis: .width), "freed")
+    l.free([right], axis: .width)
     check(l.constraints.isEmpty, "no constraints left")
     l.moveColumnDivider(0, to: 0.2)
     check(abs(l.columns[2] - 0.475) < 1e-9, "the right side no longer follows: \(l.columns)")
@@ -214,7 +215,7 @@ do {
     l.merge(from: (1, 0), to: (2, 0))
     let single = l.zones[0], double = l.zones[1]
     check(double.columnSpan == 2, "the merged zone: \(l.zones)")
-    check(l.setSameSize(single, as: double, axis: .width), "one column as wide as two")
+    check(l.setSameSize([single, double], axis: .width), "one column as wide as two")
     check(close(l.columns, [0.5, 1.0 / 6, 1.0 / 3]), "the nearest sizes that make it so: \(l.columns)")
     l.moveColumnDivider(1, to: 0.8)
     check(close(l.columns, [0.5, 0.3, 0.2]), "a line inside the merged zone moves freely: \(l.columns)")
@@ -225,13 +226,13 @@ do {
     // A zone cannot be as wide as one that contains it.
     let inner = l.zones.first { $0.column == 1 && $0.row == 1 }!
     let snapshot = l
-    check(!l.setSameSize(inner, as: double, axis: .width), "a zone inside another cannot match it")
+    check(!l.setSameSize([inner, double], axis: .width), "a zone inside another cannot match it")
     check(l == snapshot, "and a refused constraint changes nothing")
-    check(!l.setSameSize(single, as: single, axis: .width), "a zone cannot be held to itself")
-    check(!l.candidates(for: inner, axis: .width).contains(double), "so it is not offered")
-    check(l.candidates(for: inner, axis: .width).contains(l.zones.first { $0.column == 2 && $0.row == 1 }!), "a possible one is")
+    check(!l.setSameSize([single, single], axis: .width), "a zone cannot be held to itself")
+    check(!l.canSetSameSize([inner, double], axis: .width), "so it is not offered")
+    check(l.canSetSameSize([inner, l.zones.first { $0.column == 2 && $0.row == 1 }!], axis: .width), "a possible one is")
     let below = l.zones.first { $0.column == 0 && $0.row == 1 }!
-    check(!l.candidates(for: single, axis: .width).contains(below), "a zone on the same tracks is not offered")
+    check(!l.canSetSameSize([single, below], axis: .width), "zones on the same tracks have nothing to hold")
 
     // Splitting the merged zone removes the constraint with it.
     l.splitIntoCells(double)
@@ -241,45 +242,45 @@ do {
 do {
     // Heights, and two constraints at once.
     var l = Layout(name: "h", columns: 4, rows: 3)
-    check(l.setSameSize(l.zones[0], as: l.zones[8], axis: .height), "top row as tall as bottom")
+    check(l.setSameSize([l.zones[0], l.zones[8]], axis: .height), "top row as tall as bottom")
     l.moveRowDivider(0, to: 0.2)
     check(close(l.rows, [0.2, 0.6, 0.2]), "rows follow: \(l.rows)")
     check(close(l.columns, [0.25, 0.25, 0.25, 0.25]), "columns untouched")
 
-    check(l.setSameSize(l.zones[0], as: l.zones[1], axis: .width), "columns 1 and 2 equal")
-    check(l.setSameSize(l.zones[2], as: l.zones[3], axis: .width), "columns 3 and 4 equal")
+    check(l.setSameSize([l.zones[0], l.zones[1]], axis: .width), "columns 1 and 2 equal")
+    check(l.setSameSize([l.zones[2], l.zones[3]], axis: .width), "columns 3 and 4 equal")
     l.moveColumnDivider(1, to: 0.6)
     check(close(l.columns, [0.3, 0.3, 0.2, 0.2]), "both pairs stay equal: \(l.columns)")
     l.moveColumnDivider(0, to: 0.2)
     check(close(l.columns, [0.2, 0.2, 0.3, 0.3]), "dragging inside a pair resizes the pair: \(l.columns)")
 
-    // With the mirror switch on as well, every column must be equal.
-    l.setMirrorColumns(true)
-    check(close(l.columns, [0.25, 0.25, 0.25, 0.25]), "mirror plus pairs means all equal: \(l.columns)")
+    // Joining the two pairs makes every column equal.
+    check(l.setSameSize([l.zones[1], l.zones[2]], axis: .width), "the pairs joined")
+    check(close(l.columns, [0.25, 0.25, 0.25, 0.25]), "pairs joined means all equal: \(l.columns)")
+    check(l.linked(to: l.zones[0], axis: .width).contains(l.zones[3]), "linked through the others")
+    check(!l.canSetSameSize([l.zones[0], l.zones[3]], axis: .width), "so there is nothing more to hold")
     let fixed = l.columns
     l.moveColumnDivider(0, to: 0.1)
     check(l.columns == fixed, "and then no line can move")
 
     // Removing tracks removes the constraints that named them.
     l.setColumnCount(2)
-    check(l.isValid && l.constraints.allSatisfy { $0.axis == .height || $0.b.end <= 2 }, "constraints on removed columns are gone: \(l.constraints)")
+    check(l.isValid && l.constraints.allSatisfy { $0.axis == .height || ($0.a.end <= 2 && $0.b.end <= 2) }, "constraints on removed columns are gone: \(l.constraints)")
     l.setRowCount(2)
     check(l.isValid && !l.constraints.contains { $0.axis == .height }, "and on removed rows")
 
-    l.equalise()
-    check(l.isValid, "valid after equalise")
 }
 
 do {
     // Two equal halves: the one line between them is fixed.
     var l = Layout(name: "p", columns: 2, rows: 1)
-    check(l.setSameSize(l.zones[0], as: l.zones[1], axis: .width), "halves equal")
+    check(l.setSameSize([l.zones[0], l.zones[1]], axis: .width), "halves equal")
     l.moveColumnDivider(0, to: 0.3)
     check(close(l.columns, [0.5, 0.5]), "the line cannot move: \(l.columns)")
 
     // An unequal start is evened out by the smallest move.
     var u = Layout(name: "u", columns: [3, 1], rows: [1])
-    check(u.setSameSize(u.zones[0], as: u.zones[1], axis: .width), "made equal")
+    check(u.setSameSize([u.zones[0], u.zones[1]], axis: .width), "made equal")
     check(close(u.columns, [0.5, 0.5]), "evened out: \(u.columns)")
 }
 
@@ -289,7 +290,7 @@ do {
     // Constraints are saved, and a file from before they existed still loads.
     var library = LayoutLibrary.standard
     let zones = library.layouts[0].zones
-    library.layouts[0].setSameSize(zones[0], as: zones[2], axis: .width)
+    library.layouts[0].setSameSize([zones[0], zones[2]], axis: .width)
     let data = try! library.encoded()
     check((try? LayoutLibrary(data: data)) == library, "constraints round trip")
 
@@ -364,17 +365,18 @@ do {
 }
 
 do {
-    // Splitting one side of a mirrored layout lets go of the mirror.
+    // Splitting one side of a pair held equal: the two halves together stay equal to the other side.
     var l = Layout.presets[1]
     let before = l.columns
     check(l.split(l.zones.first { $0.column == 0 && $0.row == 0 }!, .leftAndRight), "split one side")
-    check(!l.mirrorColumns && l.mirrorRows, "the column mirror is dropped, the row one kept")
+    check(l.constraints.contains { $0.axis == .width && $0.a == Span(start: 0, length: 2) && $0.b == Span(start: 3, length: 1) },
+          "the constraint now covers both halves: \(l.constraints)")
     check(close(l.columns, [before[0] / 2, before[0] / 2, before[1], before[2]]), "nothing else moves: \(l.columns)")
 
     var m = Layout.presets[1]
     let centre = m.zones.first { $0.rowSpan == 2 }!
     check(m.split(centre, .topAndBottom), "the full-height centre splits")
-    check(m.rows.count == 2 && m.zones.count == 6 && m.mirrorRows && m.isValid, "into the two rows")
+    check(m.rows.count == 2 && m.zones.count == 6 && m.isValid, "into the two rows")
 }
 
 do {
@@ -432,6 +434,20 @@ do {
     old["assignments"] = nil
     let upgraded = try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: old))
     check(upgraded?.assignments.isEmpty == true && upgraded?.layouts.count == 3, "an older file still loads")
+
+    // A file from when "mirror" was a switch: it becomes a constraint.
+    var mirrored = try! JSONSerialization.jsonObject(with: LayoutLibrary.standard.encoded()) as! [String: Any]
+    var layouts = mirrored["layouts"] as! [[String: Any]]
+    check(layouts[0]["mirrorColumns"] == nil, "the switches are no longer written")
+    layouts[0]["mirrorColumns"] = true
+    layouts[0]["mirrorRows"] = false
+    mirrored["layouts"] = layouts
+    let converted = try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: mirrored))
+    check(converted?.layouts[0].constraints == [SizeConstraint(axis: .width, a: Span(start: 0, length: 1), b: Span(start: 2, length: 1))],
+          "a mirror switch loads as a constraint: \(String(describing: converted?.layouts[0].constraints))")
+    var wideOld = Layout(name: "Wide Centre", columns: [1, 2, 1], rows: [1, 1])
+    wideOld.merge(from: (1, 0), to: (1, 1))
+    check(!wideOld.sameArrangement(as: Layout.presets[1]), "constraints are part of the arrangement")
 
     var stale = try! JSONSerialization.jsonObject(with: LayoutLibrary.standard.encoded()) as! [String: Any]
     stale["assignments"] = ["x": UUID().uuidString]

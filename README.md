@@ -21,23 +21,22 @@ than one display connected, each display has its own entry and its own layout.
 - **Suggested for this display** lists layouts that suit its shape (more
   columns on an ultrawide, rows on a portrait screen); **+** adds one to your
   layouts.
-
 - Set the number of columns and rows, then drag the lines between zones to
   resize them.
-- **Mirror left and right** keeps matching columns the same width: drag one
-  side and the other follows, so the sides stay equal around a wider or
-  narrower middle. **Mirror top and bottom** does the same for rows.
 - Drag from one zone to another to merge them into one, for a zone that spans
   several columns or rows.
 - Right-click a zone to split it in two, **Left and Right** or **Top and
   Bottom**. Pointing at either shows the result in place before you choose.
   Only that zone changes: its neighbours keep their size. A merged zone can
-  also be split back **Into Cells**.
-- Click a zone to constrain it: under the drawing, set its **Width** or
-  **Height** to *Same as* another zone. The two then resize together, and a
-  line that would break the constraint does not move. Zones that cannot
-  match (one inside the other, or contradicting another constraint) are not
-  offered.
+  also be split back **Into Cells**. With several zones selected the same
+  menu has **Same Width** and **Same Height**, previewed the same way.
+- Click a zone to select it; Shift-click (or Command-click) to select more.
+  With two or more selected, **Same Width** or **Same Height**, under the
+  drawing or in the right-click menu, holds them equal: they then resize
+  together, and a line that would break the constraint does not move. For
+  equal sides around a wider middle, select the two sides. **Remove
+  Constraints** lets the selected zones go. A choice that cannot be met (one
+  zone inside another, or contradicting another constraint) is greyed out.
 - Each zone shows its share of the screen and its size in pixels on the
   display being arranged.
 - Add, duplicate, rename and delete layouts in the list on the left.
