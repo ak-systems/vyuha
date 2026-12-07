@@ -25,18 +25,18 @@ struct LayoutEditorView: View {
     @State private var displays: [Display]
     @State private var displayKey: String
     @State private var selection: UUID?
-    /// The zone whose constraints are shown under the drawing.
-    @State private var zone: Zone?
+    /// The zones selected in the drawing, in the order they were clicked.
+    @State private var zones: [Zone]
     private let initialMenu: LayoutCanvas.Menu?
 
     init(store: LayoutStore, displays: [Display], initialDisplay: String? = nil, initialSelection: UUID? = nil,
-         initialZone: Zone? = nil, initialMenu: LayoutCanvas.Menu? = nil) {
+         initialZones: [Zone] = [], initialMenu: LayoutCanvas.Menu? = nil) {
         self.store = store
         let key = initialDisplay ?? displays.first?.id ?? ""
         _displays = State(initialValue: displays)
         _displayKey = State(initialValue: key)
         _selection = State(initialValue: initialSelection ?? store.layout(forDisplay: key).id)
-        _zone = State(initialValue: initialZone)
+        _zones = State(initialValue: initialZones)
         self.initialMenu = initialMenu
     }
 
@@ -66,7 +66,7 @@ struct LayoutEditorView: View {
             }
         }
         .frame(minWidth: 880, minHeight: 580)
-        .onChange(of: selection) { _ in zone = nil }
+        .onChange(of: selection) { _ in zones = [] }
         .onChange(of: displayKey) { key in selection = store.layout(forDisplay: key).id }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = Display.all()
@@ -191,69 +191,51 @@ struct LayoutEditorView: View {
                         value: Binding(get: { layout.rows.count }, set: { n in edit { $0.setRowCount(n) } }),
                         in: 1...Layout.maxRows)
                 Spacer()
-                Button("Equal Sizes") { edit { $0.equalise() } }
             }
 
-            HStack(spacing: 18) {
-                Toggle("Mirror left and right",
-                       isOn: Binding(get: { layout.mirrorColumns }, set: { on in edit { $0.setMirrorColumns(on) } }))
-                    .help("Keep matching columns on the left and right the same width")
-                Toggle("Mirror top and bottom",
-                       isOn: Binding(get: { layout.mirrorRows }, set: { on in edit { $0.setMirrorRows(on) } }))
-                    .help("Keep matching rows at the top and bottom the same height")
-                Spacer()
-            }
-
-            LayoutCanvas(layout: layout, screen: display.metrics, selected: $zone, edit: { store.update(id, $0) },
+            LayoutCanvas(layout: layout, screen: display.metrics, selected: $zones, edit: { store.update(id, $0) },
                          initialMenu: initialMenu)
                 .aspectRatio(display.metrics.aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             constraintBar(layout)
 
-            Text("Drag a line to resize. Drag from one zone to another to merge them. Right-click a zone to split it.")
+            Text("Drag a line to resize. Drag from one zone to another to merge them. Right-click a zone to split it or match sizes.")
                 .font(.callout)
                 .foregroundColor(.secondary)
         }
         .padding(20)
     }
 
-    /// For the clicked zone: which other zone, if any, it must match in width
-    /// and in height.
+    /// For the selected zones: hold them to the same width or height, or let
+    /// them go.
     @ViewBuilder
     private func constraintBar(_ layout: Layout) -> some View {
-        if let zone, let index = layout.zones.firstIndex(of: zone) {
-            HStack(spacing: 16) {
-                Text("Zone \(index + 1)").fontWeight(.semibold)
-                constraintPicker("Width", layout: layout, zone: zone, axis: .width)
-                constraintPicker("Height", layout: layout, zone: zone, axis: .height)
-                Spacer()
-            }
-        } else {
-            Text("Click a zone to keep its width or height the same as another zone's.")
+        let group = zones.filter(layout.zones.contains)
+        let id = layout.id
+        if group.isEmpty {
+            Text("Click a zone to select it and Shift-click to select more, then keep them the same width or height.")
                 .font(.callout)
                 .foregroundColor(.secondary)
-        }
-    }
-
-    private func constraintPicker(_ title: String, layout: Layout, zone: Zone, axis: Axis) -> some View {
-        let current = layout.target(of: zone, axis: axis)
-        var options = layout.candidates(for: zone, axis: axis)
-        if let current, !options.contains(current) { options.append(current) }
-        let id = layout.id
-        let choice = Binding<Zone?>(
-            get: { current },
-            set: { other in store.update(id) { $0.setSameSize(zone, as: other, axis: axis) } }
-        )
-        return Picker(title, selection: choice) {
-            Text("Free").tag(Zone?.none)
-            ForEach(options, id: \.self) { other in
-                Text("Same as zone \((layout.zones.firstIndex(of: other) ?? 0) + 1)").tag(Zone?.some(other))
+        } else {
+            let numbers = group.compactMap { layout.zones.firstIndex(of: $0) }.map { String($0 + 1) }.joined(separator: ", ")
+            HStack(spacing: 12) {
+                Text(group.count == 1 ? "Zone \(numbers)" : "Zones \(numbers)").fontWeight(.semibold)
+                Button("Same Width") { store.update(id) { $0.setSameSize(group, axis: .width) } }
+                    .disabled(!layout.canSetSameSize(group, axis: .width))
+                Button("Same Height") { store.update(id) { $0.setSameSize(group, axis: .height) } }
+                    .disabled(!layout.canSetSameSize(group, axis: .height))
+                Button("Remove Constraints") {
+                    store.update(id) {
+                        $0.free(group, axis: .width)
+                        $0.free(group, axis: .height)
+                    }
+                }
+                .disabled(!LayoutCanvas.isHeld(group, in: layout))
+                Spacer()
+                if group.count == 1 { Text("Shift-click another zone to match it.").font(.callout).foregroundColor(.secondary) }
             }
         }
-        .frame(width: 230)
-        .disabled(options.isEmpty)
-        .help(options.isEmpty ? "No other zone it could match" : "Keep this zone's \(title.lowercased()) equal to another zone's")
     }
 }
 
@@ -262,7 +244,7 @@ struct LayoutEditorView: View {
 struct LayoutCanvas: View {
     let layout: Layout
     let screen: ScreenMetrics
-    @Binding var selected: Zone?
+    @Binding var selected: [Zone]
     let edit: ((inout Layout) -> Void) -> Void
     /// While dragging across zones: the layout as it would be after the merge.
     @State private var merged: Layout?
@@ -279,11 +261,20 @@ struct LayoutCanvas: View {
     }
 
     enum Action: Hashable {
+        /// Hold the selected zones to the same width or height.
+        case same(Axis)
+        /// Drop the selected zones' constraints.
+        case free
         case split(SplitDirection)
         case cells
     }
 
-    init(layout: Layout, screen: ScreenMetrics, selected: Binding<Zone?>, edit: @escaping ((inout Layout) -> Void) -> Void,
+    /// True when any of the zones is held to another's width or height.
+    static func isHeld(_ group: [Zone], in layout: Layout) -> Bool {
+        group.contains { !layout.linked(to: $0, axis: .width).isEmpty || !layout.linked(to: $0, axis: .height).isEmpty }
+    }
+
+    init(layout: Layout, screen: ScreenMetrics, selected: Binding<[Zone]>, edit: @escaping ((inout Layout) -> Void) -> Void,
          initialMenu: Menu? = nil) {
         self.layout = layout
         self.screen = screen
@@ -333,9 +324,15 @@ struct LayoutCanvas: View {
             .coordinateSpace(name: Self.space)
             .background(RightClick { point in
                 guard let index = layout.zoneIndex(column: cell(at: point, size).column, row: cell(at: point, size).row) else { return }
-                menu = Menu(zone: layout.zones[index], point: point, hovered: nil)
+                let zone = layout.zones[index]
+                // As in Finder: a right-click outside the selection moves it.
+                if !selected.contains(zone) { selected = [zone] }
+                menu = Menu(zone: zone, point: point, hovered: nil)
             })
-            .onChange(of: layout) { _ in menu = nil }
+            .onChange(of: layout) { layout in
+                menu = nil
+                selected = selected.filter(layout.zones.contains)
+            }
         }
     }
 
@@ -366,23 +363,48 @@ struct LayoutCanvas: View {
             .map { UnitRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
     }
 
-    /// The layout after a menu action, or nil when there is no room for it.
+    /// Carries out a menu action; false when it cannot be done.
+    private static func perform(_ action: Action, on zone: Zone, group: [Zone], in layout: inout Layout) -> Bool {
+        switch action {
+        case .same(let axis):
+            guard layout.canSetSameSize(group, axis: axis) else { return false }
+            return layout.setSameSize(group, axis: axis)
+        case .free:
+            guard isHeld(group, in: layout) else { return false }
+            layout.free(group, axis: .width)
+            layout.free(group, axis: .height)
+            return true
+        case .split(let direction):
+            return layout.split(zone, direction)
+        case .cells:
+            guard zone.columnSpan * zone.rowSpan > 1 else { return false }
+            layout.splitIntoCells(zone)
+            return true
+        }
+    }
+
+    /// The layout after a menu action, or nil when it cannot be done.
     private func result(of action: Action, on zone: Zone) -> Layout? {
         var copy = layout
-        switch action {
-        case .split(let direction): guard copy.split(zone, direction) else { return nil }
-        case .cells: copy.splitIntoCells(zone)
-        }
-        return copy == layout ? nil : copy
+        return Self.perform(action, on: zone, group: selected, in: &copy) ? copy : nil
     }
 
     private func menuCard(_ menu: Menu, size: CGSize) -> some View {
         let isMerged = menu.zone.columnSpan * menu.zone.rowSpan > 1
-        let width: CGFloat = 230
-        let height: CGFloat = isMerged ? 104 : 72
+        let several = selected.count >= 2
+        let held = Self.isHeld(selected, in: layout)
+        let rows = 2 + (isMerged ? 1 : 0) + (several ? 2 : 0) + (held ? 1 : 0)
+        let width: CGFloat = 240
+        let height = CGFloat(rows) * 32 + (several || held ? 19 : 10)
         let x = max(0, min(menu.point.x + 6, size.width - width))
         let y = max(0, min(menu.point.y + 6, size.height - height))
         return VStack(spacing: 2) {
+            if several {
+                menuRow(.same(.width), "arrow.left.and.right", "Same Width", menu)
+                menuRow(.same(.height), "arrow.up.and.down", "Same Height", menu)
+            }
+            if held { menuRow(.free, "lock.open", "Remove Size Constraints", menu) }
+            if several || held { Divider().padding(.vertical, 3) }
             menuRow(.split(.leftAndRight), "rectangle.split.2x1", "Split Left and Right", menu)
             menuRow(.split(.topAndBottom), "rectangle.split.1x2", "Split Top and Bottom", menu)
             if isMerged { menuRow(.cells, "square.grid.2x2", "Split Into Cells", menu) }
@@ -395,6 +417,18 @@ struct LayoutCanvas: View {
         .offset(x: x, y: y)
     }
 
+    /// Why a row is greyed out.
+    private func obstacle(to action: Action) -> String {
+        switch action {
+        case .same(let axis):
+            let spans = Set(selected.map { $0.span(axis) })
+            let equal = spans.count < 2 || selected.dropFirst().allSatisfy { layout.linked(to: selected[0], axis: axis).contains($0) || $0.span(axis) == selected[0].span(axis) }
+            return equal ? "Already" : "Not possible"
+        case .free: return ""
+        case .split, .cells: return "No room"
+        }
+    }
+
     private func menuRow(_ action: Action, _ symbol: String, _ title: String, _ menu: Menu) -> some View {
         let possible = result(of: action, on: menu.zone) != nil
         let hot = possible && menu.hovered == action
@@ -402,7 +436,7 @@ struct LayoutCanvas: View {
             Image(systemName: symbol).frame(width: 20)
             Text(title)
             Spacer()
-            if !possible { Text("No room").font(.caption) }
+            if !possible { Text(obstacle(to: action)).font(.caption) }
         }
         .foregroundColor(hot ? .white : possible ? .primary : .secondary)
         .padding(.horizontal, 8)
@@ -418,21 +452,16 @@ struct LayoutCanvas: View {
         }
         .onTapGesture {
             guard possible else { return }
-            let zone = menu.zone
+            let zone = menu.zone, group = selected
             self.menu = nil
-            edit { layout in
-                switch action {
-                case .split(let direction): layout.split(zone, direction)
-                case .cells: layout.splitIntoCells(zone)
-                }
-            }
+            edit { _ = Self.perform(action, on: zone, group: group, in: &$0) }
         }
     }
 
     private func zoneView(index: Int, zone: Zone, size: CGSize) -> some View {
         let unit = layout.unitRect(of: zone)
         let rect = scaled(unit, size).insetBy(dx: gap / 2, dy: gap / 2)
-        let isSelected = selected == zone || menu?.zone == zone
+        let isSelected = selected.contains(zone) || menu?.zone == zone
         return RoundedRectangle(cornerRadius: 8)
             .fill(Color.accentColor.opacity(isSelected ? 0.4 : 0.22))
             .overlay(RoundedRectangle(cornerRadius: 8)
@@ -442,7 +471,16 @@ struct LayoutCanvas: View {
             .contentShape(Rectangle())
             .position(x: rect.midX, y: rect.midY)
             .onTapGesture(count: 2) { edit { $0.splitIntoCells(zone) } }
-            .onTapGesture { selected = selected == zone ? nil : zone }
+            .onTapGesture {
+                // Shift or Command adds to the selection, or takes away.
+                if NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
+                    selected = selected == [zone] ? [] : [zone]
+                } else if let index = selected.firstIndex(of: zone) {
+                    selected.remove(at: index)
+                } else {
+                    selected.append(zone)
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
                     .onChanged { drag in
