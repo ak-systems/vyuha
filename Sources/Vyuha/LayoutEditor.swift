@@ -38,7 +38,7 @@ struct LayoutEditorView: View {
         let key = initialDisplay ?? displays.first?.id ?? ""
         _displays = State(initialValue: displays)
         _displayKey = State(initialValue: key)
-        _selection = State(initialValue: initialSelection ?? store.layout(forDisplay: key).id)
+        _selection = State(initialValue: initialSelection ?? store.layout(forDisplay: key)?.id ?? store.library.active.id)
         _zones = State(initialValue: initialZones)
         self.initialMenu = initialMenu
     }
@@ -47,9 +47,21 @@ struct LayoutEditorView: View {
         store.library.layouts.first { $0.id == selection }
     }
 
+    /// Monitors seen before that are not connected now, latest first.
+    private var remembered: [Display] {
+        store.library.history.filter { monitor in !displays.contains { $0.id == monitor.id } }.map(Display.init)
+    }
+
+    /// When a remembered monitor was last connected, and where.
+    private func lastSeen(_ key: String) -> String {
+        guard let monitor = store.library.monitors[key] else { return "" }
+        let day = monitor.lastSeen.formatted(date: .abbreviated, time: .omitted)
+        return monitor.computer.map { "last seen \(day) on \($0)" } ?? "last seen \(day)"
+    }
+
     /// The display being arranged.
     private var display: Display {
-        displays.first { $0.id == displayKey } ?? displays.first
+        displays.first { $0.id == displayKey } ?? remembered.first { $0.id == displayKey } ?? displays.first
             ?? Display(id: "", name: "Display", frame: CGSize(width: 1920, height: 1080),
                        usable: CGSize(width: 1920, height: 1055), scale: 1)
     }
@@ -71,10 +83,12 @@ struct LayoutEditorView: View {
         .frame(minWidth: 880, minHeight: 580)
         .onChange(of: selection) { _ in zones = [] }
         .onChange(of: zones) { _ in customNote = nil }
-        .onChange(of: displayKey) { key in selection = store.layout(forDisplay: key).id }
+        .onChange(of: displayKey) { key in
+            if let own = store.layout(forDisplay: key) { selection = own.id }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = Display.all()
-            if !displays.contains(where: { $0.id == displayKey }) { displayKey = displays.first?.id ?? "" }
+            if !(displays + remembered).contains(where: { $0.id == displayKey }) { displayKey = displays.first?.id ?? "" }
         }
     }
 
@@ -82,7 +96,15 @@ struct LayoutEditorView: View {
     private var displayBar: some View {
         HStack(spacing: 12) {
             Image(systemName: "display").foregroundColor(.secondary)
-            if displays.count > 1 {
+            if !remembered.isEmpty {
+                // Monitors seen before can be arranged while unplugged.
+                Picker("Display", selection: $displayKey) {
+                    Section("Connected") { ForEach(displays) { Text($0.name).tag($0.id) } }
+                    Section("Seen before") { ForEach(remembered) { Text("\($0.name), \($0.resolution)").tag($0.id) } }
+                }
+                .labelsHidden()
+                .fixedSize()
+            } else if displays.count > 1 {
                 Picker("Display", selection: $displayKey) {
                     ForEach(displays) { Text($0.name).tag($0.id) }
                 }
@@ -93,15 +115,59 @@ struct LayoutEditorView: View {
                 Text(display.name).fontWeight(.medium)
             }
             Text(display.resolution).foregroundColor(.secondary)
+            if !displays.contains(where: { $0.id == display.id }) {
+                Text("Not connected, \(lastSeen(display.id))").foregroundColor(.secondary)
+            }
             Spacer()
-            Text("Uses \(store.layout(forDisplay: display.id).name)").foregroundColor(.secondary)
+            if let used = store.layout(forDisplay: display.id) {
+                Text("Uses \(used.name)").foregroundColor(.secondary)
+            } else {
+                Label("Unassigned: windows do not snap here", systemImage: "exclamationmark.circle")
+                    .foregroundColor(.orange)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
+    /// Every monitor that uses the layout, connected or not.
     private func users(of layout: Layout) -> [Display] {
-        displays.filter { store.layout(forDisplay: $0.id).id == layout.id }
+        (displays + remembered).filter { store.layout(forDisplay: $0.id)?.id == layout.id }
+    }
+
+    /// Gives the layout to a display, or takes it away.
+    private func use(_ id: UUID, on key: String, _ on: Bool) {
+        if on {
+            store.assign(id, toDisplay: key)
+        } else if store.layout(forDisplay: key)?.id == id {
+            store.unassign(display: key)
+        }
+    }
+
+    /// The displays a layout is used on, each to be ticked or unticked: one
+    /// layout may serve several.
+    private func displaysMenu(_ layout: Layout) -> some View {
+        let users = users(of: layout)
+        let toggle: (Display) -> Toggle<Text> = { shown in
+            Toggle(isOn: Binding(get: { store.layout(forDisplay: shown.id)?.id == layout.id },
+                                 set: { use(layout.id, on: shown.id, $0) })) {
+                Text(displays.contains { $0.id == shown.id } ? shown.name : "\(shown.name), \(shown.resolution)")
+            }
+        }
+        return Menu {
+            Section("Connected") { ForEach(displays) { toggle($0) } }
+            if !remembered.isEmpty {
+                Section("Seen before") { ForEach(remembered) { toggle($0) } }
+            }
+        } label: {
+            if users.isEmpty {
+                Label("Unassigned", systemImage: "exclamationmark.circle")
+            } else {
+                Label("Used on \(users.map(\.name).joined(separator: ", "))", systemImage: "display")
+            }
+        }
+        .fixedSize()
+        .help("Choose the displays that use this layout")
     }
 
     /// Layouts that suit this display's shape and are not saved already.
@@ -167,6 +233,8 @@ struct LayoutEditorView: View {
         } else if !users.isEmpty {
             Image(systemName: "display").foregroundColor(.secondary)
                 .help("In use on \(users.map(\.name).joined(separator: ", "))")
+        } else {
+            Text("Unassigned").font(.caption2).foregroundColor(.secondary).help("No display uses this layout")
         }
     }
 
@@ -189,11 +257,10 @@ struct LayoutEditorView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 260)
                 Spacer()
-                if store.layout(forDisplay: display.id).id == id {
-                    Label("In use on \(display.name)", systemImage: "checkmark.circle.fill").foregroundColor(.secondary)
-                } else {
+                if store.layout(forDisplay: display.id)?.id != id {
                     Button("Use on \(display.name)") { store.assign(id, toDisplay: display.id) }
                 }
+                displaysMenu(saved)
             }
 
             HStack(spacing: 18) {

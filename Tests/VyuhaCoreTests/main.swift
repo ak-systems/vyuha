@@ -530,11 +530,15 @@ do {
 do {
     var library = LayoutLibrary.standard
     let (a, b, c) = (library.layouts[0], library.layouts[1], library.layouts[2])
-    check(library.layout(forDisplay: "x") == a, "an unassigned display uses the default")
+    check(library.layout(forDisplay: "x") == nil, "a display given no layout has none")
     library.assign(b.id, toDisplay: "x")
     library.assign(c.id, toDisplay: "y")
     check(library.layout(forDisplay: "x") == b && library.layout(forDisplay: "y") == c, "each display keeps its own")
-    check(library.layout(forDisplay: "new") == c, "a new display gets the latest choice")
+    check(library.layout(forDisplay: "new") == nil, "a new display does not take another's choice")
+    library.assign(b.id, toDisplay: "y")
+    check(library.layout(forDisplay: "x") == b && library.layout(forDisplay: "y") == b, "one layout serves several displays")
+    library.unassign(display: "y")
+    check(library.layout(forDisplay: "y") == nil && library.layout(forDisplay: "x") == b, "and one of them can be left with none")
     library.assign(UUID(), toDisplay: "x")
     check(library.layout(forDisplay: "x") == b, "an unknown layout is not assigned")
 
@@ -542,7 +546,7 @@ do {
     check(loaded == library, "assignments survive a round trip")
 
     check(library.remove(b.id) == c.id, "removing returns the next layout")
-    check(library.assignments["x"] == nil && library.layout(forDisplay: "x") == c, "its display falls back")
+    check(library.assignments["x"] == nil && library.layout(forDisplay: "x") == nil, "its display is left unassigned")
     library.remove(a.id)
     check(library.remove(c.id) == nil && library.layouts.count == 1, "the last layout stays")
 
@@ -646,8 +650,55 @@ do {
     library.assign(c.id, toDisplay: "uuid-1", model: "model:Dell@6144x2560")
     check(library.layout(forDisplay: "uuid-2", model: "model:Dell@6144x2560") == c, "a model stands in for an unknown monitor")
     library.assign(a.id, toDisplay: "uuid-9")
-    check(library.layout(forDisplay: "uuid-2", model: "model:Dell@6144x2560") == c, "ahead of the latest choice")
-    check(library.layout(forDisplay: "uuid-1", model: "model:Other") == c && library.layout(forDisplay: "x") == a, "its own choice first, the latest last")
+    check(library.layout(forDisplay: "uuid-1", model: "model:Other") == c && library.layout(forDisplay: "x") == nil, "its own choice first; no other falls to it")
+    library.unassign(display: "uuid-2", model: "model:Dell@6144x2560")
+    check(library.layout(forDisplay: "uuid-2", model: "model:Dell@6144x2560") == nil
+          && library.layout(forDisplay: "uuid-1", model: "model:Dell@6144x2560") == c, "unassigning one leaves its twin's own choice")
+}
+
+// MARK: Monitor history
+
+do {
+    var library = LayoutLibrary.standard
+    let (a, b) = (library.layouts[0], library.layouts[1])
+    let day0 = Date(timeIntervalSince1970: 1_800_000_000)
+    check(library.see(id: "u1", name: "Dell", width: 3072, height: 1280, scale: 2, computer: "Desk", at: day0), "a new monitor is recorded")
+    check(library.monitors["u1"]?.model == "model:Dell@6144x2560", "with its make and resolution")
+    check(!library.see(id: "u1", name: "Dell", width: 3072, height: 1280, scale: 2, computer: "Desk", at: day0 + 3600), "seen again soon after: nothing to write")
+    check(library.see(id: "u1", name: "Dell", width: 3072, height: 1280, scale: 2, computer: "Desk", at: day0 + 86_400)
+          && library.monitors["u1"]?.firstSeen == day0 && library.monitors["u1"]?.lastSeen == day0 + 86_400, "a day later the last-seen time moves, the first stays")
+    check(library.see(id: "u1", name: "Dell", width: 3072, height: 1280, scale: 2, computer: "Laptop", at: day0 + 86_500)
+          && library.monitors["u1"]?.computer == "Laptop", "another computer is noted at once")
+    library.see(id: "u2", name: "Built-in", width: 1512, height: 982, scale: 2, at: day0)
+    check(library.history.map(\.id) == ["u1", "u2"], "history runs latest first")
+
+    // The recorded model does the standing in.
+    library.assign(b.id, toDisplay: "u1")
+    library.see(id: "u3", name: "Dell", width: 3072, height: 1280, scale: 2, at: day0)
+    check(library.layout(forDisplay: "u3") == b && library.layout(forDisplay: "u2") == nil, "a second monitor of the model takes its layout, another does not")
+    check(Set(library.monitors(using: b.id).map(\.id)) == ["u1", "u3"] && library.monitors(using: a.id).isEmpty, "who uses a layout, and that nobody uses another")
+    check((try? LayoutLibrary(data: library.encoded())) == library, "history survives a round trip")
+
+    // Histories add up; neither side can erase the other's.
+    var other = LayoutLibrary.standard
+    other.layouts = library.layouts
+    other.see(id: "u1", name: "Dell", width: 3072, height: 1280, scale: 2, computer: "Old", at: day0 - 500)
+    other.see(id: "u9", name: "LG", width: 2560, height: 1440, scale: 1, at: day0)
+    let merged = LayoutLibrary.merged(base: library, local: library, remote: other)
+    check(Set(merged.monitors.keys) == ["u1", "u2", "u3", "u9"], "both histories are kept, even when one side dropped some")
+    check(merged.monitors["u1"]?.computer == "Laptop" && merged.monitors["u1"]?.firstSeen == day0 - 500, "the later sighting, the earliest first sighting")
+    // A new computer picks something for its monitor, then signs in.
+    var fresh = LayoutLibrary.standard
+    fresh.layouts = library.layouts
+    fresh.see(id: "u7", name: "Dell", width: 3072, height: 1280, scale: 2, at: day0)
+    fresh.see(id: "u8", name: "Odd", width: 1000, height: 1000, scale: 1, at: day0)
+    fresh.assign(a.id, toDisplay: "u7")
+    fresh.assign(a.id, toDisplay: "u8")
+    let joined = LayoutLibrary.merged(base: nil, local: fresh, remote: library)
+    check(joined.layout(forDisplay: "u7") == b, "the account's layout for that model wins over the first pick")
+    check(joined.layout(forDisplay: "u8") == a && joined.layout(forDisplay: "u1") == b, "a monitor the account does not know keeps its own")
+    let back = LayoutLibrary.merged(base: library, local: other, remote: library)
+    check(back.monitors == merged.monitors, "whichever side merges")
 }
 
 // MARK: Versions

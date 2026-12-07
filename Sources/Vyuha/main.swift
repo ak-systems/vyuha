@@ -29,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startWhenTrusted()
         watchForReplacement()
 
+        // The history of monitors, kept as they come and go.
+        store.note(Display.all())
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
         sync.start()
 
         // Quietly, now and once a day: the menu then offers the update.
@@ -140,34 +145,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func displaysChanged() {
+        store.note(Display.all())
+    }
+
     @objc private func toggleEnabled() {
         monitor.enabled.toggle()
     }
 
-    /// A layout to use on a display.
+    /// A layout to use on a display; no layout leaves it unassigned.
     private final class Choice: NSObject {
-        let layout: UUID
+        let layout: UUID?
         let display: String
 
-        init(layout: UUID, display: String) {
+        init(layout: UUID?, display: String) {
             self.layout = layout
             self.display = display
         }
     }
 
     @objc private func chooseLayout(_ sender: NSMenuItem) {
-        if let choice = sender.representedObject as? Choice { store.assign(choice.layout, toDisplay: choice.display) }
+        guard let choice = sender.representedObject as? Choice else { return }
+        if let layout = choice.layout {
+            store.assign(layout, toDisplay: choice.display)
+        } else {
+            store.unassign(display: choice.display)
+        }
     }
 
-    /// The saved layouts, with a tick on the one the display uses.
+    /// The saved layouts, with a tick on the one the display uses, and
+    /// Unassigned, which is where a display starts.
     private func addLayouts(for display: Display, to menu: NSMenu) {
-        let current = store.layout(forDisplay: display.id).id
+        let current = store.layout(forDisplay: display.id)?.id
         for layout in store.library.layouts {
             let item = menu.addItem(withTitle: layout.name, action: #selector(chooseLayout(_:)), keyEquivalent: "")
             item.target = self
             item.state = layout.id == current ? .on : .off
             item.representedObject = Choice(layout: layout.id, display: display.id)
         }
+        menu.addItem(.separator())
+        let none = menu.addItem(withTitle: "Unassigned", action: #selector(chooseLayout(_:)), keyEquivalent: "")
+        none.target = self
+        none.state = current == nil ? .on : .off
+        none.representedObject = Choice(layout: nil, display: display.id)
     }
 
     @MainActor @objc private func editLayouts() {
@@ -224,16 +244,12 @@ extension AppDelegate: NSMenuDelegate {
             menu.addItem(.separator())
         }
         let displays = Display.all()
-        if displays.count == 1 {
-            addLayouts(for: displays[0], to: menu)
-        } else {
-            // Each display has its own layout: one submenu apiece.
-            for display in displays {
-                let item = menu.addItem(withTitle: "\(display.name): \(store.layout(forDisplay: display.id).name)",
-                                        action: nil, keyEquivalent: "")
-                item.submenu = NSMenu()
-                addLayouts(for: display, to: item.submenu!)
-            }
+        // Each display has its own layout: one submenu apiece.
+        for display in displays {
+            let item = menu.addItem(withTitle: "\(display.name): \(store.layout(forDisplay: display.id)?.name ?? "Unassigned")",
+                                    action: nil, keyEquivalent: "")
+            item.submenu = NSMenu()
+            addLayouts(for: display, to: item.submenu!)
         }
         _ = add("Edit Layouts…", #selector(editLayouts))
         _ = add(account.isSignedIn ? "Account (Syncing Layouts)…" : "Account…", #selector(showAccount))

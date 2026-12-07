@@ -1,4 +1,5 @@
 import AppKit
+import VyuhaCore
 
 /// One connected screen, as the layouts see it.
 struct Display: Identifiable, Hashable {
@@ -40,6 +41,14 @@ struct Display: Identifiable, Hashable {
     private(set) static var models: [String: String] = [:]
 
     static func all() -> [Display] { NSScreen.screens.map(Display.init) }
+
+    /// A monitor from the history, as a display to arrange. With the monitor
+    /// unplugged the menu bar and Dock are unknown: the whole screen stands
+    /// for the usable area.
+    init(_ monitor: Monitor) {
+        let size = CGSize(width: monitor.width, height: monitor.height)
+        self.init(id: monitor.id, name: monitor.name, frame: size, usable: size, scale: CGFloat(monitor.scale))
+    }
 
     /// The display the user is looking at: the one with the key window.
     static var current: Display? { (NSScreen.main ?? NSScreen.screens.first).map(Display.init) }
