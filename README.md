@@ -30,7 +30,7 @@ than one display connected, each display has its own entry and its own layout.
   Only that zone changes: its neighbours keep their size. A merged zone can
   also be split back **Into Cells**. With several zones selected the same
   menu has **Same Width** and **Same Height**, previewed the same way.
-- Click a zone to select it; Shift-click (or Command-click) to select more.
+- Click a zone to select it; Command-click (or Shift-click) to select more.
   With two or more selected, **Same Width** or **Same Height**, under the
   drawing or in the right-click menu, holds them equal: they then resize
   together, and a line that would break the constraint does not move. For
@@ -57,7 +57,11 @@ given a layout uses the one chosen most recently. Layouts are proportions, so
 one layout can serve several displays. They are saved, with each display's
 choice, in `~/Library/Application Support/Vyuha/layouts.json`.
 
-The menu also has **Enabled** and **Launch at Login** switches.
+The menu also has **Enabled** and **Launch at Login** switches, and shows the
+version. The app looks for a later release on GitHub when it starts and once a
+day; **Check for Updates…** looks now. When there is one, **Update to** *x*
+installs it with `brew upgrade --cask vyuha` and the app restarts into it (a
+copy not installed by Homebrew opens the release page instead).
 
 ## Install
 

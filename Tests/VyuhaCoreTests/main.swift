@@ -569,6 +569,16 @@ do {
           "an assignment to a missing layout is dropped on load")
 }
 
+// MARK: Versions
+
+do {
+    check(isVersion("0.10.0", newerThan: "0.9.2"), "numbers, not text")
+    check(isVersion("v0.6.1", newerThan: "0.6.0") && isVersion("1.0", newerThan: "v0.99.99"), "a leading v is ignored")
+    check(!isVersion("0.6.0", newerThan: "0.6.0") && !isVersion("0.6", newerThan: "0.6.0"), "the same version is not newer")
+    check(!isVersion("0.5.9", newerThan: "0.6.0") && !isVersion("junk", newerThan: "0.0.1"), "older and nonsense are not newer")
+    check(isVersion("0.6.0.1", newerThan: "0.6.0"), "a missing part counts as zero")
+}
+
 // MARK: Coordinate flip
 
 do {
