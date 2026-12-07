@@ -1,0 +1,37 @@
+name: ci
+
+# Required on pull requests to main. The release workflow runs the same
+# checks again on main before it publishes.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Grid checks
+        run: Scripts/test.sh
+
+      - name: Build the app
+        run: |
+          # Universal, as released; ad-hoc signed, since pull requests get no secrets.
+          ARCHS="arm64 x86_64" Scripts/build-app.sh
+          codesign --verify --strict build/Vyuha.app
+          [ "$(lipo -archs build/Vyuha.app/Contents/MacOS/Vyuha | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64" ]
+          plutil -lint build/Vyuha.app/Contents/Info.plist
+
+      - name: Cask
+        run: |
+          ruby -c Casks/vyuha.rb
+          # The release workflow reads the version with this same expression.
+          version="$(sed -n -E 's/^  version "(.*)"$/\1/p' Casks/vyuha.rb)"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad cask version '$version'"; exit 1; }
