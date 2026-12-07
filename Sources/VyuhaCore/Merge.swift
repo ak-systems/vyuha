@@ -22,6 +22,13 @@ public extension LayoutLibrary {
                 for (key, id) in local.assignments where id == layout.id { local.assignments[key] = twin.id }
                 if local.activeID == layout.id { local.activeID = twin.id }
             }
+            // A monitor the account already has a layout for keeps that one,
+            // not whatever this computer picked for it before signing in.
+            for monitor in local.monitors.values {
+                guard let theirs = remote.assignments[monitor.id] ?? remote.assignments[monitor.model] else { continue }
+                local.assignments[monitor.id] = theirs
+                local.assignments[monitor.model] = remote.assignments[monitor.model] ?? theirs
+            }
         }
 
         func choose<Value: Equatable>(_ base: Value?, _ local: Value?, _ remote: Value?) -> Value? {
@@ -44,6 +51,16 @@ public extension LayoutLibrary {
             if let chosen, result.layouts.contains(where: { $0.id == chosen }) { assignments[key] = chosen }
         }
         result.assignments = assignments
+
+        // A monitor once seen stays seen: an older version of the app on
+        // another computer does not know the history and would send none.
+        result.monitors = local.monitors
+        for (key, theirs) in remote.monitors {
+            guard let ours = local.monitors[key] else { result.monitors[key] = theirs; continue }
+            var kept = theirs.lastSeen > ours.lastSeen ? theirs : ours
+            kept.firstSeen = min(ours.firstSeen, theirs.firstSeen)
+            result.monitors[key] = kept
+        }
 
         let active = choose(base?.activeID, local.activeID, remote.activeID) ?? local.activeID
         result.activeID = result.layouts.contains { $0.id == active } ? active : result.layouts[0].id

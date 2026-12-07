@@ -860,26 +860,65 @@ public extension Layout {
 }
 
 /// Every saved layout, and which one each display uses.
+/// A monitor the app has seen, on this computer or (through the account) on
+/// another. Kept after it is unplugged, so it can still be given a layout.
+public struct Monitor: Codable, Equatable, Identifiable {
+    /// The system's name for this very monitor; what a layout is assigned to.
+    public var id: String
+    public var name: String
+    /// The whole screen in points.
+    public var width: Double
+    public var height: Double
+    /// Pixels per point.
+    public var scale: Double
+    public var firstSeen: Date
+    public var lastSeen: Date
+    /// The computer it was last seen on.
+    public var computer: String?
+
+    public init(id: String, name: String, width: Double, height: Double, scale: Double,
+                firstSeen: Date, lastSeen: Date, computer: String? = nil) {
+        self.id = id
+        self.name = name
+        self.width = width
+        self.height = height
+        self.scale = scale
+        self.firstSeen = firstSeen
+        self.lastSeen = lastSeen
+        self.computer = computer
+    }
+
+    /// Its make and resolution. Monitors that share this count as the same
+    /// monitor wherever they are plugged in, until one is given its own
+    /// layout.
+    public var model: String {
+        "model:\(name)@\(Int((width * scale).rounded()))x\(Int((height * scale).rounded()))"
+    }
+}
+
 public struct LayoutLibrary: Codable, Equatable {
     public var layouts: [Layout]
-    /// The layout for a display that has none of its own: the one chosen
-    /// most recently.
+    /// The layout chosen most recently. No display falls back to it.
     public var activeID: UUID
-    /// Display key (see the app's `Display`) to the layout it uses.
+    /// Monitor id, or a monitor's `model`, to the layout it uses.
     public internal(set) var assignments: [String: UUID]
+    /// Every monitor seen, by id.
+    public internal(set) var monitors: [String: Monitor]
 
     public init(layouts: [Layout], activeID: UUID) {
         self.layouts = layouts
         self.activeID = activeID
         self.assignments = [:]
+        self.monitors = [:]
     }
 
-    /// Files written before displays had their own layouts have no such key.
+    /// Older files have no assignments, or no monitors.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         layouts = try container.decode([Layout].self, forKey: .layouts)
         activeID = try container.decode(UUID.self, forKey: .activeID)
         assignments = try container.decodeIfPresent([String: UUID].self, forKey: .assignments) ?? [:]
+        monitors = try container.decodeIfPresent([String: Monitor].self, forKey: .monitors) ?? [:]
     }
 
     public static var standard: LayoutLibrary {
@@ -891,25 +930,66 @@ public struct LayoutLibrary: Codable, Equatable {
         layouts.first { $0.id == activeID } ?? layouts[0]
     }
 
-    /// The layout a display uses. `key` names the very monitor; `model`, if
-    /// given, names its make and resolution, and stands in when this monitor
-    /// has no choice of its own: the same kind of screen on another computer
-    /// starts with the same layout.
-    public func layout(forDisplay key: String, model: String? = nil) -> Layout {
-        let id = assignments[key] ?? model.flatMap { assignments[$0] }
-        return layouts.first { $0.id == id } ?? active
+    /// The layout a display uses, or nil when it has been given none. `key`
+    /// names the very monitor; `model`, if given, its make and resolution,
+    /// which stands in when this monitor has no choice of its own: the same
+    /// kind of screen on another computer uses the same layout.
+    public func layout(forDisplay key: String, model: String? = nil) -> Layout? {
+        let id = assignments[key] ?? (model ?? monitors[key]?.model).flatMap { assignments[$0] }
+        return layouts.first { $0.id == id }
     }
 
+    /// A layout may be given to any number of displays; a display has one.
     public mutating func assign(_ id: UUID, toDisplay key: String, model: String? = nil) {
         guard layouts.contains(where: { $0.id == id }) else { return }
         assignments[key] = id
-        if let model { assignments[model] = id }
+        if let model = model ?? monitors[key]?.model { assignments[model] = id }
         activeID = id
     }
 
-    /// Removes a layout; displays that used it fall back to the default. The
-    /// last layout cannot be removed. Returns the layout now in its place in
-    /// the list.
+    /// Leaves a display with no layout: windows do not snap on it.
+    public mutating func unassign(display key: String, model: String? = nil) {
+        assignments[key] = nil
+        if let model = model ?? monitors[key]?.model { assignments[model] = nil }
+    }
+
+    /// The monitors seen that use this layout, most recently seen first.
+    public func monitors(using id: UUID) -> [Monitor] {
+        history.filter { layout(forDisplay: $0.id)?.id == id }
+    }
+
+    /// Every monitor seen, most recently seen first.
+    public var history: [Monitor] {
+        monitors.values.sorted { ($0.lastSeen, $0.id) > ($1.lastSeen, $1.id) }
+    }
+
+    /// Notes that a monitor is connected now. Its last-seen time moves only
+    /// when it is half a day old, so a library is not rewritten (and synced)
+    /// every time a screen wakes. Returns whether anything changed.
+    @discardableResult
+    public mutating func see(id: String, name: String, width: Double, height: Double, scale: Double,
+                             computer: String? = nil, at now: Date = Date()) -> Bool {
+        guard var known = monitors[id] else {
+            monitors[id] = Monitor(id: id, name: name, width: width, height: height, scale: scale,
+                                   firstSeen: now, lastSeen: now, computer: computer)
+            return true
+        }
+        let before = known
+        known.name = name
+        known.width = width
+        known.height = height
+        known.scale = scale
+        if known != before || known.computer != computer || now.timeIntervalSince(known.lastSeen) > 12 * 60 * 60 {
+            known.computer = computer
+            known.lastSeen = now
+        }
+        monitors[id] = known
+        return known != before
+    }
+
+    /// Removes a layout; displays that used it are left unassigned. The last
+    /// layout cannot be removed. Returns the layout now in its place in the
+    /// list.
     @discardableResult
     public mutating func remove(_ id: UUID) -> UUID? {
         guard layouts.count > 1, let index = layouts.firstIndex(where: { $0.id == id }) else { return nil }

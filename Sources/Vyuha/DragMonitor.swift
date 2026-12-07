@@ -144,8 +144,9 @@ final class DragMonitor {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return nil }
         let area = screen.visibleFrame
         // Zones held to a shape take their size from this screen's own shape.
-        let layout = store.layout(forDisplay: Display.key(of: screen))
-            .fitted(toAspect: Double(area.width / max(area.height, 1)))
+        // A display given no layout has no zones: windows move freely on it.
+        guard let assigned = store.layout(forDisplay: Display.key(of: screen)) else { return nil }
+        let layout = assigned.fitted(toAspect: Double(area.width / max(area.height, 1)))
         return (area, layout, layout.zoneIndex(at: point, in: area), height)
     }
 

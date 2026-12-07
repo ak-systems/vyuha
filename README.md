@@ -11,13 +11,18 @@ drag.
 
 ## Layouts
 
-The menu-bar icon lists the saved layouts; choose one to use it. With more
-than one display connected, each display has its own entry and its own layout.
+The menu-bar icon has an entry for each connected display, naming the layout
+it uses; choose another there, or **Unassigned**. Every display has its own
+layout, and one with none is shown as *Unassigned*: windows do not snap on it.
 **Edit Layouts…** opens a window to arrange them:
 
-- With several displays, pick the one to arrange along the top. The drawing
-  takes its shape, sizes are its pixels, and **Use on** *display* puts the
-  selected layout to work there. The list marks the layout each display uses.
+- Pick the display to arrange along the top. The drawing takes its shape,
+  sizes are its pixels, and **Use on** *display* puts the selected layout to
+  work there. Every monitor Vyuha has seen is remembered, with when and on
+  which Mac it was last connected, and can be arranged while unplugged.
+- The **Used on** menu beside a layout's name ticks the displays that use it:
+  one layout can serve several. The list marks the layout this display uses,
+  and a layout no display uses as *Unassigned*.
 - **Suggested for this display** lists layouts that suit its shape (more
   columns on an ultrawide, rows on a portrait screen); **+** adds one to your
   layouts.
@@ -54,9 +59,9 @@ than one display connected, each display has its own entry and its own layout.
 - Add, duplicate, rename and delete layouts in the list on the left.
 
 It starts with three: a 3 × 2 grid, *Wide Centre* (a half-width middle at full
-height between two stacked quarters) and *Halves*. A display that has not been
-given a layout uses the one chosen most recently. Layouts are proportions, so
-one layout can serve several displays. They are saved, with each display's
+height between two stacked quarters) and *Halves*. On a new install each connected display is
+given one that suits it; a display connected later starts unassigned. Layouts
+are proportions, so one layout can serve several displays. They are saved, with each display's
 choice, in `~/Library/Application Support/Vyuha/layouts.json`.
 
 The menu also has **Enabled** and **Launch at Login** switches, and shows the
@@ -76,8 +81,9 @@ Once signed in, Vyuha keeps this Mac's layouts and the account's copy the
 same: at launch, after an edit, every five minutes, and on **Sync Now**. Changes made on
 different Macs are merged layout by layout; when both changed the same
 thing, this Mac's version is kept. A display uses the layout chosen for it
-on any Mac, and a display of the same model and resolution takes that
-choice until you pick another. Signing out, or losing the server, leaves the
+on any Mac, and a display of the same model and resolution counts as the
+same monitor until you give it a layout of its own. The history of monitors
+from every Mac is kept together. Signing out, or losing the server, leaves the
 layouts on this Mac as they are.
 
 The tokens are kept in the Keychain. A sync server is any HTTPS service that

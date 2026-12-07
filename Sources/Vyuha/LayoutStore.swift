@@ -9,6 +9,11 @@ final class LayoutStore: ObservableObject {
     private var pendingSave: DispatchWorkItem?
     /// False for a store that only lives in memory (for previews).
     private let persists: Bool
+    /// What the displays connected at launch are given, once: nothing; on a
+    /// new install a layout that suits each; after an upgrade from a version
+    /// where every display fell back to one layout, that layout.
+    private enum Adoption { case none, suggested, active }
+    private var adoption = Adoption.none
 
     init(inMemory: Bool = false) {
         persists = !inMemory
@@ -18,10 +23,13 @@ final class LayoutStore: ObservableObject {
 
         guard persists, let data = try? Data(contentsOf: url) else {
             library = .standard
+            if persists { adoption = .suggested }
             return
         }
         if let saved = try? LayoutLibrary(data: data) {
             library = saved
+            let file = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if file?["monitors"] == nil { adoption = .active }
         } else {
             // Unreadable, perhaps hand-edited: set it aside rather than
             // overwrite someone's layouts with the defaults.
@@ -32,9 +40,43 @@ final class LayoutStore: ObservableObject {
         }
     }
 
-    /// The layout a display uses: its own, or the one chosen most recently.
-    func layout(forDisplay key: String) -> Layout {
+    /// The layout a display uses; nil when it has been given none.
+    func layout(forDisplay key: String) -> Layout? {
         library.layout(forDisplay: key, model: Display.models[key])
+    }
+
+    func unassign(display key: String) {
+        let before = library
+        library.unassign(display: key, model: Display.models[key])
+        if library != before { scheduleSave() }
+    }
+
+    /// Records the connected displays in the history of monitors.
+    func note(_ displays: [Display]) {
+        var changed = library
+        let computer = Host.current().localizedName
+        for display in displays {
+            changed.see(id: display.id, name: display.name, width: Double(display.frame.width),
+                        height: Double(display.frame.height), scale: Double(display.scale), computer: computer)
+        }
+        for display in displays where adoption != .none && changed.layout(forDisplay: display.id) == nil {
+            var chosen = changed.active
+            if adoption == .suggested,
+               let suggestion = Layout.recommended(width: Double(display.frame.width), height: Double(display.frame.height)).first {
+                if let saved = changed.layouts.first(where: { $0.sameArrangement(as: suggestion) }) {
+                    chosen = saved
+                } else {
+                    chosen = suggestion
+                    chosen.id = UUID()
+                    changed.layouts.append(chosen)
+                }
+            }
+            changed.assign(chosen.id, toDisplay: display.id)
+        }
+        if !displays.isEmpty { adoption = .none }
+        guard changed != library else { return }
+        library = changed
+        scheduleSave()
     }
 
     func assign(_ id: UUID, toDisplay key: String) {
