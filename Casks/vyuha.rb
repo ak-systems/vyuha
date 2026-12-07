@@ -2,12 +2,12 @@
 # builds and publishes v<version>. No checksum, because the build happens
 # after this file is merged; the download is HTTPS from this repository.
 cask "vyuha" do
-  version "0.1.2"
+  version "0.2.0"
   sha256 :no_check
 
   url "https://github.com/ak-systems/vyuha/releases/download/v#{version}/Vyuha-#{version}.zip"
   name "Vyuha"
-  desc "Snap dragged windows to a 3x2 grid"
+  desc "Snap dragged windows to zones of a layout you arrange"
   homepage "https://github.com/ak-systems/vyuha"
 
   depends_on macos: :ventura

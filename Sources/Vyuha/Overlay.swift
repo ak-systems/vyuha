@@ -19,10 +19,10 @@ final class Overlay {
         window.contentView = view
     }
 
-    func show(on area: CGRect, grid: Grid, highlighted: Int?) {
+    func show(on area: CGRect, layout: Layout, highlighted: Int?) {
         if window.frame != area { window.setFrame(area, display: false) }
-        if view.grid != grid || view.highlighted != highlighted {
-            view.grid = grid
+        if view.layout != layout || view.highlighted != highlighted {
+            view.layout = layout
             view.highlighted = highlighted
             view.needsDisplay = true
         }
@@ -35,14 +35,15 @@ final class Overlay {
 }
 
 private final class GridView: NSView {
-    var grid = Grid()
+    var layout = Layout(name: "", columns: 3, rows: 2)
     var highlighted: Int?
 
     override func draw(_ dirtyRect: NSRect) {
         let accent = NSColor.controlAccentColor
 
-        if let index = highlighted {
-            let cell = NSBezierPath(roundedRect: grid.cell(index, in: bounds).insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14)
+        if let index = highlighted, layout.zones.indices.contains(index) {
+            let frame = layout.frame(of: layout.zones[index], in: bounds)
+            let cell = NSBezierPath(roundedRect: frame.insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14)
             accent.withAlphaComponent(0.22).setFill()
             cell.fill()
             accent.withAlphaComponent(0.9).setStroke()
@@ -50,8 +51,8 @@ private final class GridView: NSView {
             cell.stroke()
         }
 
-        for index in 0..<grid.count where index != highlighted {
-            let pad = NSBezierPath(roundedRect: grid.pad(index, in: bounds), xRadius: 14, yRadius: 14)
+        for (index, zone) in layout.zones.enumerated() where index != highlighted {
+            let pad = NSBezierPath(roundedRect: layout.pad(of: zone, in: bounds), xRadius: 14, yRadius: 14)
             NSColor.black.withAlphaComponent(0.12).setFill()
             pad.fill()
             NSColor.white.withAlphaComponent(0.55).setStroke()

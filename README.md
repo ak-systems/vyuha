@@ -1,14 +1,34 @@
 # Vyuha
 
-A macOS menu-bar app that snaps windows to a 3×2 grid. *Vyuha* (व्यूह) is a
-formation: an arrangement of troops.
+A macOS menu-bar app that snaps windows to a layout of zones you arrange.
+*Vyuha* (व्यूह) is a formation: an arrangement of troops.
 
-Drag a window by its title bar and six drop targets appear on the screen under
-the cursor, one in the centre of each cell. Drop the window on a target and it
-resizes to fill that cell. Drop it anywhere else and it moves as usual. Press
-**Esc** while dragging to dismiss the grid for that drag.
+Drag a window by its title bar and the zones of the layout in use appear on
+the screen under the cursor, each with a drop target in its centre. Drop the
+window on a target and it resizes to fill that zone. Drop it anywhere else and
+it moves as usual. Press **Esc** while dragging to dismiss the zones for that
+drag.
 
-The menu-bar icon has **Enabled** and **Launch at Login** switches.
+## Layouts
+
+The menu-bar icon lists the saved layouts; choose one to use it. **Edit
+Layouts…** opens a window to arrange them:
+
+- Set the number of columns and rows, then drag the lines between zones to
+  resize them.
+- **Mirror left and right** keeps matching columns the same width: drag one
+  side and the other follows, so the sides stay equal around a wider or
+  narrower middle. **Mirror top and bottom** does the same for rows.
+- Drag from one zone to another to merge them into one, for a zone that spans
+  several columns or rows. Double-click a merged zone to split it.
+- Add, duplicate, rename and delete layouts in the list on the left.
+
+It starts with three: a 3 × 2 grid, *Wide Centre* (a half-width middle at full
+height between two stacked quarters) and *Halves*. One layout is in use at a
+time, on every display. They are saved in
+`~/Library/Application Support/Vyuha/layouts.json`.
+
+The menu also has **Enabled** and **Launch at Login** switches.
 
 ## Install
 
@@ -34,7 +54,7 @@ Needs the Swift toolchain (Xcode or the Command Line Tools). The scripts call
 `swiftc` directly; `Package.swift` is there for editors and `swift build`.
 
 ```sh
-Scripts/test.sh             # grid geometry checks
+Scripts/test.sh             # layout model checks
 Scripts/build-app.sh        # writes build/Vyuha.app
 Scripts/install.sh          # builds, replaces /Applications/Vyuha.app, launches
 Scripts/make-icon.sh        # redraws Resources/AppIcon.icns (committed)
@@ -53,9 +73,3 @@ publishes release `v<version>`, which is what the cask downloads. Every
 release must be signed with the same identity, or macOS drops the
 Accessibility grant on upgrade; `Scripts/make-signing-cert.sh` makes a new one
 if it is ever lost.
-
-## Tuning
-
-The grid is `Grid(columns: 3, rows: 2, padFraction: 0.5)` in
-`Sources/VyuhaCore/Grid.swift`. `padFraction` is how much of each cell is drop
-target.

@@ -6,66 +6,234 @@ import VyuhaCore
 
 var failures = 0
 
-func check(_ condition: Bool, _ message: String, line: Int = #line) {
+func check(_ condition: Bool, _ message: @autoclosure () -> String, line: Int = #line) {
     if !condition {
         failures += 1
-        print("FAIL line \(line): \(message)")
+        print("FAIL line \(line): \(message())")
     }
 }
 
-let grid = Grid()
+func close(_ a: [Double], _ b: [Double]) -> Bool {
+    a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 1e-9 }
+}
 
-// The user's display, minus a menu bar, at an offset origin.
+func whole(_ r: CGRect) -> Bool {
+    let values: [CGFloat] = [r.minX, r.minY, r.width, r.height]
+    return values.allSatisfy { $0 == $0.rounded() }
+}
+
+func touchOnly(_ a: CGRect, _ b: CGRect) -> Bool {
+    let overlap = a.intersection(b)
+    return overlap.isNull || overlap.width == 0 || overlap.height == 0
+}
+
+// A 52" display minus a menu bar, a display left of the primary, and one
+// whose size divides by neither 3 nor 2.
 let areas = [
     CGRect(x: 0, y: 0, width: 6144, height: 2535),
     CGRect(x: -1920, y: 37, width: 1920, height: 1043),
-    CGRect(x: 0, y: 0, width: 1000, height: 701), // not divisible by 3 or 2
+    CGRect(x: 0, y: 0, width: 1000, height: 701),
 ]
 
-for area in areas {
-    let cells = (0..<grid.count).map { grid.cell($0, in: area) }
+// MARK: Every preset tiles every area exactly
 
-    check(cells.count == 6, "six cells")
-    let total = cells.reduce(0) { $0 + $1.width * $1.height }
-    check(total == area.width * area.height, "cells cover the area exactly: \(total)")
-    for (i, a) in cells.enumerated() {
-        check(area.contains(a), "cell \(i) inside the area")
-        check(a.minX == a.minX.rounded() && a.width == a.width.rounded(), "cell \(i) on whole points")
-        for (j, b) in cells.enumerated() where j > i {
-            check(a.intersection(b).isEmpty || a.intersection(b).width == 0 || a.intersection(b).height == 0,
-                  "cells \(i) and \(j) do not overlap")
+for layout in Layout.presets {
+    let name = layout.name
+    check(layout.isValid, "\(name) is valid")
+    for area in areas {
+        let frames = layout.zones.map { layout.frame(of: $0, in: area) }
+        let total = frames.reduce(0) { $0 + $1.width * $1.height }
+        check(total == area.width * area.height, "\(name): zones cover the area exactly: \(total)")
+        for (i, a) in frames.enumerated() {
+            check(area.contains(a), "\(name): zone \(i) inside the area")
+            check(whole(a), "\(name): zone \(i) on whole points")
+            for (j, b) in frames.enumerated() where j > i {
+                check(touchOnly(a, b), "\(name): zones \(i) and \(j) do not overlap")
+            }
+            let centre = CGPoint(x: a.midX, y: a.midY)
+            let corner = CGPoint(x: a.minX + 2, y: a.minY + 2)
+            check(layout.zoneIndex(at: centre, in: area) == i, "\(name): centre of zone \(i) hits it")
+            check(layout.zoneIndex(at: corner, in: area) == nil, "\(name): corner of zone \(i) is free")
+            check(a.contains(layout.pad(of: layout.zones[i], in: area)), "\(name): pad \(i) inside its zone")
         }
+        let outside = CGPoint(x: area.minX - 10, y: area.midY)
+        check(layout.zoneIndex(at: outside, in: area) == nil, "outside the area is free")
     }
-
-    // Row-major from the top-left.
-    check(cells[0].minX == area.minX && cells[0].maxY == area.maxY, "cell 0 is top-left")
-    check(cells[2].maxX == area.maxX && cells[2].maxY == area.maxY, "cell 2 is top-right")
-    check(cells[3].minX == area.minX && cells[3].minY == area.minY, "cell 3 is bottom-left")
-    check(cells[5].maxX == area.maxX && cells[5].minY == area.minY, "cell 5 is bottom-right")
-    check(abs(cells[1].midX - area.midX) <= 1, "cell 1 is centred")
-
-    // Equal sizes, to within the one point rounding can move an edge.
-    for c in cells {
-        check(abs(c.width - area.width / 3) <= 1, "equal widths")
-        check(abs(c.height - area.height / 2) <= 1, "equal heights")
-    }
-
-    for i in 0..<grid.count {
-        let c = cells[i]
-        check(grid.index(at: CGPoint(x: c.midX, y: c.midY), in: area) == i, "centre of cell \(i) hits it")
-        // Just inside a cell's corner is outside its drop target.
-        check(grid.index(at: CGPoint(x: c.minX + 2, y: c.minY + 2), in: area) == nil, "corner of cell \(i) is free")
-        check(c.contains(grid.pad(i, in: area)), "pad \(i) inside its cell")
-    }
-    check(grid.index(at: CGPoint(x: area.minX - 10, y: area.midY), in: area) == nil, "outside the area is free")
 }
 
-// Coordinate flip: a 100-high rect at the top of a 1000-high primary display.
-let flipped = flipY(CGRect(x: 5, y: 900, width: 50, height: 100), primaryHeight: 1000)
-check(flipped == CGRect(x: 5, y: 0, width: 50, height: 100), "rect flips to the top: \(flipped)")
-check(flipY(flipY(CGPoint(x: 3, y: 7), primaryHeight: 1000), primaryHeight: 1000) == CGPoint(x: 3, y: 7), "flip is its own inverse")
-// A display below the primary one has negative Cocoa y and Quartz y beyond the primary height.
-check(flipY(CGRect(x: 0, y: -500, width: 10, height: 500), primaryHeight: 1000).minY == 1000, "display below the primary")
+// MARK: The 3 × 2 grid reads row by row from the top-left
+
+do {
+    let grid = Layout(name: "g", columns: 3, rows: 2)
+    let area = areas[0]
+    let frames = grid.zones.map { grid.frame(of: $0, in: area) }
+    check(frames.count == 6, "six zones")
+    check(frames[0].minX == area.minX && frames[0].maxY == area.maxY, "zone 0 is top-left")
+    check(frames[2].maxX == area.maxX && frames[2].maxY == area.maxY, "zone 2 is top-right")
+    check(frames[3].minX == area.minX && frames[3].minY == area.minY, "zone 3 is bottom-left")
+    check(frames[5].maxX == area.maxX && frames[5].minY == area.minY, "zone 5 is bottom-right")
+    check(frames.allSatisfy { $0.width == 2048 }, "equal widths")
+    check(frames.allSatisfy { abs($0.height - area.height / 2) <= 1 }, "equal heights")
+}
+
+// MARK: Wide Centre: equal sides, a wider middle spanning both rows
+
+do {
+    let wide = Layout.presets[1]
+    check(close(wide.columns, [0.25, 0.5, 0.25]), "columns 25/50/25: \(wide.columns)")
+    check(wide.zones.count == 5, "five zones: \(wide.zones)")
+    let area = CGRect(x: 0, y: 0, width: 4000, height: 2000)
+    let middle = wide.zones.first { $0.column == 1 }!
+    check(wide.frame(of: middle, in: area) == CGRect(x: 1000, y: 0, width: 2000, height: 2000), "middle is full height")
+    check(wide.frame(of: wide.zones[0], in: area) == CGRect(x: 0, y: 1000, width: 1000, height: 1000), "top-left")
+    check(wide.unitRect(of: middle) == CGRect(x: 0.25, y: 0, width: 0.5, height: 1), "unit rect of the middle")
+    let cell = wide.cell(atUnit: CGPoint(x: 0.9, y: 0.6))
+    check(cell.column == 2 && cell.row == 1, "cell under a point: \(cell)")
+    let edge = wide.cell(atUnit: CGPoint(x: 1.5, y: -0.2))
+    check(edge.column == 2 && edge.row == 0, "a point outside clamps to the grid: \(edge)")
+}
+
+// MARK: Dividers
+
+do {
+    var l = Layout(name: "m", columns: 3, rows: 2)
+    l.moveColumnDivider(0, to: 0.2)
+    let third = 1.0 / 3
+    check(close(l.columns, [0.2, 2 * third - 0.2, third]), "unmirrored: only the two neighbours change: \(l.columns)")
+
+    l.setMirrorColumns(true)
+    check(abs(l.columns[0] - l.columns[2]) < 1e-9, "mirroring evens out the sides: \(l.columns)")
+    l.moveColumnDivider(0, to: 0.2)
+    check(close(l.columns, [0.2, 0.6, 0.2]), "mirrored: the right side follows: \(l.columns)")
+    l.moveColumnDivider(1, to: 0.7)
+    check(close(l.columns, [0.3, 0.4, 0.3]), "mirrored: dragging the right divider moves the left: \(l.columns)")
+
+    l.moveColumnDivider(0, to: 0.49)
+    check(close(l.columns, [0.46, 0.08, 0.46]), "the middle keeps the minimum width: \(l.columns)")
+    l.moveColumnDivider(0, to: 0.0)
+    check(close(l.columns, [0.08, 0.84, 0.08]), "the sides keep the minimum width: \(l.columns)")
+
+    l.setMirrorRows(true)
+    let rows = l.rows
+    l.moveRowDivider(0, to: 0.3)
+    check(l.rows == rows, "a divider on the centre line does not move when mirrored")
+    l.setMirrorRows(false)
+    l.moveRowDivider(0, to: 0.3)
+    check(close(l.rows, [0.3, 0.7]), "and moves when not: \(l.rows)")
+
+    var four = Layout(name: "f", columns: 4, rows: 1)
+    four.setMirrorColumns(true)
+    four.moveColumnDivider(0, to: 0.1)
+    check(close(four.columns, [0.1, 0.4, 0.4, 0.1]), "four columns mirrored: \(four.columns)")
+    four.moveColumnDivider(0, to: 0.9)
+    check(close(four.columns, [0.42, 0.08, 0.08, 0.42]), "the outer divider stops before the centre: \(four.columns)")
+    four.moveColumnDivider(7, to: 0.5)
+    check(close(four.columns, [0.42, 0.08, 0.08, 0.42]), "a divider that does not exist is ignored")
+    check(four.isValid, "still valid")
+
+    four.equalise()
+    check(close(four.columns, [0.25, 0.25, 0.25, 0.25]), "equalise")
+}
+
+// MARK: Merging and splitting
+
+do {
+    var l = Layout(name: "z", columns: 3, rows: 2)
+    l.merge(from: (0, 0), to: (1, 0))
+    check(l.zones.count == 5 && l.zones[0] == Zone(column: 0, row: 0, columnSpan: 2), "merge two cells: \(l.zones)")
+    check(l.isValid, "valid after a merge")
+
+    // Merging (1,0) with (1,1) would cut the 2-wide zone, so it grows to 2 × 2.
+    l.merge(from: (1, 1), to: (1, 0))
+    let big = Zone(column: 0, row: 0, columnSpan: 2, rowSpan: 2)
+    check(l.zones.count == 3 && l.zones[0] == big, "merge grows to whole zones: \(l.zones)")
+    check(l.isValid, "valid after a growing merge")
+
+    let before = l
+    l.merge(from: (0, 0), to: (1, 1))
+    check(l == before, "merging a zone with itself changes nothing")
+
+    l.split(l.zones[0])
+    check(l.zones.count == 6 && l.isValid, "split restores the cells: \(l.zones)")
+    check(l.zones.map(\.column) == [0, 1, 2, 0, 1, 2], "zones stay in reading order")
+
+    l.merge(from: (0, 0), to: (2, 1))
+    check(l.zones == [Zone(column: 0, row: 0, columnSpan: 3, rowSpan: 2)], "merge everything")
+}
+
+// MARK: Changing the number of tracks
+
+do {
+    var l = Layout.presets[1] // 25/50/25, middle spans both rows
+    l.setRowCount(3)
+    check(l.rows.count == 3 && l.isValid, "a row added: \(l.zones)")
+    check(l.zones.contains(Zone(column: 1, row: 0, rowSpan: 2)), "the span is kept")
+    check(l.zones.contains(Zone(column: 1, row: 2)), "the new row gets its own cells")
+    check(abs(l.rows[0] - l.rows[2]) < 1e-9, "still mirrored")
+
+    l.setRowCount(1)
+    check(l.rows == [1] && l.isValid && l.zones.count == 3, "rows removed, the span clipped: \(l.zones)")
+
+    l.setColumnCount(2)
+    check(l.columns.count == 2 && l.isValid && l.zones.count == 2, "a column removed: \(l.zones)")
+    check(close(l.columns, [0.5, 0.5]), "mirrored columns come out equal: \(l.columns)")
+
+    l.setColumnCount(99)
+    check(l.columns.count == Layout.maxColumns && l.isValid, "clamped to the maximum")
+    l.setColumnCount(0)
+    check(l.columns == [1] && l.isValid, "clamped to one")
+}
+
+// MARK: The library on disk
+
+do {
+    var library = LayoutLibrary.standard
+    library.layouts[0].moveColumnDivider(0, to: 0.2)
+    library.activeID = library.layouts[1].id
+    let data = try! library.encoded()
+    let back = try! LayoutLibrary(data: data)
+    check(back == library, "round trip")
+    check(back.active.name == "Wide Centre", "the active layout survives")
+
+    func rejected(_ edit: (inout [String: Any]) -> Void) -> Bool {
+        var json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        edit(&json)
+        let edited = try! JSONSerialization.data(withJSONObject: json)
+        return (try? LayoutLibrary(data: edited)) == nil
+    }
+    check(rejected { $0["layouts"] = [Any]() }, "no layouts is rejected")
+    check(rejected {
+        var layouts = $0["layouts"] as! [[String: Any]]
+        var zones = layouts[0]["zones"] as! [[String: Any]]
+        zones.removeLast()
+        layouts[0]["zones"] = zones
+        $0["layouts"] = layouts
+    }, "a layout with an uncovered cell is rejected")
+    check(rejected {
+        var layouts = $0["layouts"] as! [[String: Any]]
+        layouts[0]["columns"] = [0.5, 0.6, -0.1]
+        $0["layouts"] = layouts
+    }, "a negative track is rejected")
+    check((try? LayoutLibrary(data: Data("not json".utf8))) == nil, "garbage is rejected")
+
+    var orphan = library
+    orphan.activeID = UUID()
+    check(orphan.active == library.layouts[0], "an unknown active id falls back to the first layout")
+    let repaired = try! LayoutLibrary(data: orphan.encoded())
+    check(repaired.activeID == library.layouts[0].id, "and is repaired on load")
+}
+
+// MARK: Coordinate flip
+
+do {
+    // A 100-high rect at the top of a 1000-high primary display.
+    let flipped = flipY(CGRect(x: 5, y: 900, width: 50, height: 100), primaryHeight: 1000)
+    check(flipped == CGRect(x: 5, y: 0, width: 50, height: 100), "rect flips to the top: \(flipped)")
+    let twice = flipY(flipY(CGPoint(x: 3, y: 7), primaryHeight: 1000), primaryHeight: 1000)
+    check(twice == CGPoint(x: 3, y: 7), "flip is its own inverse")
+    // A display below the primary one has negative Cocoa y and Quartz y beyond the primary height.
+    check(flipY(CGRect(x: 0, y: -500, width: 10, height: 500), primaryHeight: 1000).minY == 1000, "display below the primary")
+}
 
 if failures > 0 {
     print("\(failures) check(s) failed")
