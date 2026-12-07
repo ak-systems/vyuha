@@ -28,6 +28,9 @@ struct LayoutEditorView: View {
     /// The zones selected in the drawing, in the order they were clicked.
     @State private var zones: [Zone]
     private let initialMenu: LayoutCanvas.Menu?
+    /// A shape typed in by hand, and what was wrong with it.
+    @State private var customRatio = ""
+    @State private var customNote: String?
 
     init(store: LayoutStore, displays: [Display], initialDisplay: String? = nil, initialSelection: UUID? = nil,
          initialZones: [Zone] = [], initialMenu: LayoutCanvas.Menu? = nil) {
@@ -67,6 +70,7 @@ struct LayoutEditorView: View {
         }
         .frame(minWidth: 880, minHeight: 580)
         .onChange(of: selection) { _ in zones = [] }
+        .onChange(of: zones) { _ in customNote = nil }
         .onChange(of: displayKey) { key in selection = store.layout(forDisplay: key).id }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = Display.all()
@@ -166,9 +170,18 @@ struct LayoutEditorView: View {
         }
     }
 
-    private func detail(_ layout: Layout) -> some View {
-        let id = layout.id
-        func edit(_ change: (inout Layout) -> Void) { store.update(id, change) }
+    private func detail(_ saved: Layout) -> some View {
+        let id = saved.id
+        // Zones held to a shape depend on the display's own: show the layout
+        // as it is on this one, and make every change on that footing.
+        let aspect = Double(display.metrics.aspect)
+        let layout = saved.fitted(toAspect: aspect)
+        let edit: ((inout Layout) -> Void) -> Void = { change in
+            store.update(id) {
+                $0.fit(toAspect: aspect)
+                change(&$0)
+            }
+        }
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -193,12 +206,20 @@ struct LayoutEditorView: View {
                 Spacer()
             }
 
-            LayoutCanvas(layout: layout, screen: display.metrics, selected: $zones, edit: { store.update(id, $0) },
-                         initialMenu: initialMenu)
+            LayoutCanvas(layout: layout, screen: display.metrics, selected: $zones, edit: edit, initialMenu: initialMenu)
                 .aspectRatio(display.metrics.aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            constraintBar(layout)
+            if !layout.unmet.isEmpty {
+                Label("On \(display.name) these cannot all hold: "
+                      + layout.unmet.map { ConstraintText.describe($0, in: layout) }.joined(separator: ", ")
+                      + ". The layout is shown, and used there, without them.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundColor(.orange)
+            }
+
+            constraintBar(layout, edit: edit)
 
             Text("Drag a line to resize. Drag from one zone to another to merge them. Right-click a zone to split it or match sizes.")
                 .font(.callout)
@@ -207,34 +228,158 @@ struct LayoutEditorView: View {
         .padding(20)
     }
 
-    /// For the selected zones: hold them to the same width or height, or let
-    /// them go.
+    /// For the selected zones: hold them to the same width or height or to a
+    /// shape, or let them go. Underneath, what stands in the way of a choice
+    /// that is greyed out.
     @ViewBuilder
-    private func constraintBar(_ layout: Layout) -> some View {
+    private func constraintBar(_ layout: Layout, edit: @escaping ((inout Layout) -> Void) -> Void) -> some View {
         let group = zones.filter(layout.zones.contains)
-        let id = layout.id
         if group.isEmpty {
-            Text("Click a zone to select it and Shift-click to select more, then keep them the same width or height.")
+            Text("Click a zone to select it and Shift-click to select more, then keep them the same width or height, or set an aspect ratio.")
                 .font(.callout)
                 .foregroundColor(.secondary)
         } else {
             let numbers = group.compactMap { layout.zones.firstIndex(of: $0) }.map { String($0 + 1) }.joined(separator: ", ")
-            HStack(spacing: 12) {
-                Text(group.count == 1 ? "Zone \(numbers)" : "Zones \(numbers)").fontWeight(.semibold)
-                Button("Same Width") { store.update(id) { $0.setSameSize(group, axis: .width) } }
-                    .disabled(!layout.canSetSameSize(group, axis: .width))
-                Button("Same Height") { store.update(id) { $0.setSameSize(group, axis: .height) } }
-                    .disabled(!layout.canSetSameSize(group, axis: .height))
-                Button("Remove Constraints") {
-                    store.update(id) {
-                        $0.free(group, axis: .width)
-                        $0.free(group, axis: .height)
+            let notes = ConstraintText.notes(for: group, in: layout) + [customNote].compactMap { $0 }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Text(group.count == 1 ? "Zone \(numbers)" : "Zones \(numbers)").fontWeight(.semibold)
+                    Button("Same Width") { edit { $0.setSameSize(group, axis: .width) } }
+                        .disabled(!layout.canSetSameSize(group, axis: .width))
+                    Button("Same Height") { edit { $0.setSameSize(group, axis: .height) } }
+                        .disabled(!layout.canSetSameSize(group, axis: .height))
+                    aspectMenu(layout, group, edit: edit)
+                    TextField("W:H", text: $customRatio)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 62)
+                        .help("An aspect ratio of your own, such as 5:4 or 1.85")
+                        .onSubmit { setCustomRatio(layout, group, edit: edit) }
+                    Button("Remove Constraints") {
+                        edit {
+                            $0.free(group, axis: .width)
+                            $0.free(group, axis: .height)
+                            $0.setAspect(nil, for: group)
+                        }
                     }
+                    .disabled(!LayoutCanvas.isHeld(group, in: layout))
+                    Spacer()
                 }
-                .disabled(!LayoutCanvas.isHeld(group, in: layout))
-                Spacer()
-                if group.count == 1 { Text("Shift-click another zone to match it.").font(.callout).foregroundColor(.secondary) }
+                if !notes.isEmpty {
+                    Label(notes.joined(separator: "  ·  "), systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundColor(.orange)
+                }
             }
+        }
+    }
+
+    /// The usual shapes. One that cannot be given says why in its title.
+    private func aspectMenu(_ layout: Layout, _ group: [Zone], edit: @escaping ((inout Layout) -> Void) -> Void) -> some View {
+        let current = Set(group.map { layout.aspect(of: $0) })
+        let title = current.count == 1 ? (current.first!.map { "Aspect \(ConstraintText.name($0))" } ?? "Aspect Ratio") : "Aspect: mixed"
+        return Menu(title) {
+            ForEach(ConstraintText.presets, id: \.name) { preset in
+                let reason = ConstraintText.obstacle(toAspect: preset.ratio, for: group, in: layout)
+                Button(reason.map { "\(preset.name) (\($0))" } ?? preset.name) { edit { $0.setAspect(preset.ratio, for: group) } }
+                    .disabled(reason != nil)
+            }
+            Divider()
+            Button("Any Aspect Ratio") { edit { $0.setAspect(nil, for: group) } }
+                .disabled(current == [nil])
+        }
+        .fixedSize()
+        .help("Hold the selected zones to a width-to-height ratio on every display")
+    }
+
+    private func setCustomRatio(_ layout: Layout, _ group: [Zone], edit: ((inout Layout) -> Void) -> Void) {
+        guard let ratio = ConstraintText.parse(customRatio) else {
+            customNote = "Enter an aspect ratio like 5:4 or 1.85"
+            return
+        }
+        if let reason = ConstraintText.obstacle(toAspect: ratio, for: group, in: layout), reason != "set" {
+            customNote = "\(ConstraintText.name(ratio)) \(reason)"
+            return
+        }
+        customNote = nil
+        customRatio = ""
+        edit { $0.setAspect(ratio, for: group) }
+    }
+}
+
+/// How constraints are written out for the user.
+enum ConstraintText {
+    static let presets: [(name: String, ratio: Double)] = [
+        ("16:9", 16.0 / 9), ("16:10", 1.6), ("3:2", 1.5), ("4:3", 4.0 / 3), ("1:1", 1),
+        ("21:9", 21.0 / 9), ("3:4", 0.75), ("9:16", 9.0 / 16),
+    ]
+
+    static func name(_ ratio: Double) -> String {
+        if let preset = presets.first(where: { abs($0.ratio - ratio) < 1e-6 }) { return preset.name }
+        for height in 1...20 {
+            let width = ratio * Double(height)
+            if abs(width - width.rounded()) < 1e-6 { return "\(Int(width.rounded())):\(height)" }
+        }
+        return String(format: "%.2f:1", ratio)
+    }
+
+    /// "16:9", "16/9", "16 x 9" or "1.78".
+    static func parse(_ text: String) -> Double? {
+        let parts = text.split(whereSeparator: { ":/x×".contains($0) }).map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let ratio: Double?
+        switch parts.count {
+        case 1: ratio = parts[0]
+        case 2: ratio = parts[0].flatMap { width in parts[1].map { width / $0 } }
+        default: ratio = nil
+        }
+        return ratio.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
+    /// The zones a constraint is about.
+    static func zones(of constraint: Constraint, in layout: Layout) -> [Zone] {
+        switch constraint {
+        case .size(let size): return layout.zones.filter { [size.a, size.b].contains($0.span(size.axis)) }
+        case .aspect(let aspect): return [aspect.zone]
+        }
+    }
+
+    /// "↔ 1 = 3" or "zone 2 at 16:9".
+    static func describe(_ constraint: Constraint, in layout: Layout) -> String {
+        func number(_ zone: Zone?) -> String { zone.flatMap(layout.zones.firstIndex(of:)).map { String($0 + 1) } ?? "?" }
+        switch constraint {
+        case .size(let size):
+            let a = layout.zones.first { $0.span(size.axis) == size.a }, b = layout.zones.first { $0.span(size.axis) == size.b }
+            return "\(size.axis == .width ? "↔" : "↕") \(number(a)) = \(number(b))"
+        case .aspect(let aspect):
+            return "zone \(number(aspect.zone)) at \(name(aspect.ratio))"
+        }
+    }
+
+    private static func blame(_ obstacles: [Constraint], in layout: Layout) -> String {
+        obstacles.isEmpty ? "not possible here" : "conflicts with " + obstacles.map { describe($0, in: layout) }.joined(separator: ", ")
+    }
+
+    /// Why the zones cannot be given this shape: nil when they can, "set"
+    /// when they have it.
+    static func obstacle(toAspect ratio: Double, for group: [Zone], in layout: Layout) -> String? {
+        if layout.canSetAspect(ratio, for: group) { return nil }
+        if group.allSatisfy({ layout.aspect(of: $0).map { abs($0 - ratio) < 1e-9 } ?? false }) { return "set" }
+        return blame(layout.obstacles(toAspect: ratio, for: group), in: layout)
+    }
+
+    /// Why the zones cannot be held to the same size: nil when they can or
+    /// there is nothing to hold, "already" when they are.
+    static func obstacle(toSameSize group: [Zone], axis: Axis, in layout: Layout) -> String? {
+        if layout.canSetSameSize(group, axis: axis) || Set(group.map { $0.span(axis) }).count < 2 { return nil }
+        var trial = layout
+        if trial.setSameSize(group, axis: axis) { return "already" }
+        return blame(layout.obstacles(toSameSize: group, axis: axis), in: layout)
+    }
+
+    /// What to say under the buttons about the ones greyed out by a conflict.
+    static func notes(for group: [Zone], in layout: Layout) -> [String] {
+        [("Same width", Axis.width), ("Same height", .height)].compactMap { title, axis in
+            guard let reason = obstacle(toSameSize: group, axis: axis, in: layout), reason != "already" else { return nil }
+            return "\(title) \(reason)"
         }
     }
 }
@@ -263,6 +408,8 @@ struct LayoutCanvas: View {
     enum Action: Hashable {
         /// Hold the selected zones to the same width or height.
         case same(Axis)
+        /// Hold the selected zones to a shape.
+        case aspect(Double)
         /// Drop the selected zones' constraints.
         case free
         case split(SplitDirection)
@@ -271,7 +418,9 @@ struct LayoutCanvas: View {
 
     /// True when any of the zones is held to another's width or height.
     static func isHeld(_ group: [Zone], in layout: Layout) -> Bool {
-        group.contains { !layout.linked(to: $0, axis: .width).isEmpty || !layout.linked(to: $0, axis: .height).isEmpty }
+        group.contains {
+            !layout.linked(to: $0, axis: .width).isEmpty || !layout.linked(to: $0, axis: .height).isEmpty || layout.aspect(of: $0) != nil
+        }
     }
 
     init(layout: Layout, screen: ScreenMetrics, selected: Binding<[Zone]>, edit: @escaping ((inout Layout) -> Void) -> Void,
@@ -369,10 +518,14 @@ struct LayoutCanvas: View {
         case .same(let axis):
             guard layout.canSetSameSize(group, axis: axis) else { return false }
             return layout.setSameSize(group, axis: axis)
+        case .aspect(let ratio):
+            guard layout.canSetAspect(ratio, for: group) else { return false }
+            return layout.setAspect(ratio, for: group)
         case .free:
             guard isHeld(group, in: layout) else { return false }
             layout.free(group, axis: .width)
             layout.free(group, axis: .height)
+            layout.setAspect(nil, for: group)
             return true
         case .split(let direction):
             return layout.split(zone, direction)
@@ -393,9 +546,9 @@ struct LayoutCanvas: View {
         let isMerged = menu.zone.columnSpan * menu.zone.rowSpan > 1
         let several = selected.count >= 2
         let held = Self.isHeld(selected, in: layout)
-        let rows = 2 + (isMerged ? 1 : 0) + (several ? 2 : 0) + (held ? 1 : 0)
-        let width: CGFloat = 240
-        let height = CGFloat(rows) * 32 + (several || held ? 19 : 10)
+        let rows = 3 + (isMerged ? 1 : 0) + (several ? 2 : 0) + (held ? 1 : 0)
+        let width: CGFloat = 290
+        let height = CGFloat(rows) * 32 + 19
         let x = max(0, min(menu.point.x + 6, size.width - width))
         let y = max(0, min(menu.point.y + 6, size.height - height))
         return VStack(spacing: 2) {
@@ -403,8 +556,18 @@ struct LayoutCanvas: View {
                 menuRow(.same(.width), "arrow.left.and.right", "Same Width", menu)
                 menuRow(.same(.height), "arrow.up.and.down", "Same Height", menu)
             }
-            if held { menuRow(.free, "lock.open", "Remove Size Constraints", menu) }
-            if several || held { Divider().padding(.vertical, 3) }
+            HStack(spacing: 5) {
+                Image(systemName: "aspectratio").frame(width: 20)
+                Text("Aspect")
+                Spacer()
+                ForEach(["16:9", "4:3", "1:1", "9:16"], id: \.self) { name in
+                    chip(name, ConstraintText.presets.first { $0.name == name }!.ratio, menu)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            if held { menuRow(.free, "lock.open", "Remove Constraints", menu) }
+            Divider().padding(.vertical, 3)
             menuRow(.split(.leftAndRight), "rectangle.split.2x1", "Split Left and Right", menu)
             menuRow(.split(.topAndBottom), "rectangle.split.1x2", "Split Top and Bottom", menu)
             if isMerged { menuRow(.cells, "square.grid.2x2", "Split Into Cells", menu) }
@@ -421,41 +584,65 @@ struct LayoutCanvas: View {
     private func obstacle(to action: Action) -> String {
         switch action {
         case .same(let axis):
-            let spans = Set(selected.map { $0.span(axis) })
-            let equal = spans.count < 2 || selected.dropFirst().allSatisfy { layout.linked(to: selected[0], axis: axis).contains($0) || $0.span(axis) == selected[0].span(axis) }
-            return equal ? "Already" : "Not possible"
+            return (ConstraintText.obstacle(toSameSize: selected, axis: axis, in: layout) ?? "already").capitalisedFirst
+        case .aspect(let ratio):
+            return (ConstraintText.obstacle(toAspect: ratio, for: selected, in: layout) ?? "").capitalisedFirst
         case .free: return ""
         case .split, .cells: return "No room"
         }
     }
 
+    /// One shape in the menu: tinted when the selection has it.
+    private func chip(_ name: String, _ ratio: Double, _ menu: Menu) -> some View {
+        let action = Action.aspect(ratio)
+        let possible = result(of: action, on: menu.zone) != nil
+        let current = selected.allSatisfy { zone in layout.aspect(of: zone).map { abs($0 - ratio) < 1e-9 } ?? false }
+        let hot = possible && menu.hovered == action
+        let label = Text(name)
+            .font(.callout)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .foregroundColor(hot ? .white : possible || current ? .primary : .secondary.opacity(0.6))
+            .background(RoundedRectangle(cornerRadius: 5)
+                .fill(hot ? Color.accentColor : current ? Color.accentColor.opacity(0.3) : Color.primary.opacity(0.07)))
+            .help(possible || current ? "" : obstacle(to: action))
+        return wired(label, action, possible: possible, zone: menu.zone)
+    }
+
+    /// Hovering shows what the action would do; a click does it.
+    private func wired<Content: View>(_ content: Content, _ action: Action, possible: Bool, zone: Zone) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside {
+                    self.menu?.hovered = action
+                } else if self.menu?.hovered == action {
+                    self.menu?.hovered = nil
+                }
+            }
+            .onTapGesture {
+                guard possible else { return }
+                let group = selected
+                self.menu = nil
+                edit { _ = Self.perform(action, on: zone, group: group, in: &$0) }
+            }
+    }
+
     private func menuRow(_ action: Action, _ symbol: String, _ title: String, _ menu: Menu) -> some View {
         let possible = result(of: action, on: menu.zone) != nil
         let hot = possible && menu.hovered == action
-        return HStack(spacing: 8) {
+        let row = HStack(spacing: 8) {
             Image(systemName: symbol).frame(width: 20)
-            Text(title)
+            Text(title).fixedSize()
             Spacer()
-            if !possible { Text(obstacle(to: action)).font(.caption) }
+            if !possible { Text(obstacle(to: action)).font(.caption).lineLimit(1).truncationMode(.tail) }
         }
         .foregroundColor(hot ? .white : possible ? .primary : .secondary)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 5).fill(hot ? Color.accentColor : Color.clear))
-        .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                self.menu?.hovered = action
-            } else if self.menu?.hovered == action {
-                self.menu?.hovered = nil
-            }
-        }
-        .onTapGesture {
-            guard possible else { return }
-            let zone = menu.zone, group = selected
-            self.menu = nil
-            edit { _ = Self.perform(action, on: zone, group: group, in: &$0) }
-        }
+        .help(possible ? "" : obstacle(to: action))
+        return wired(row, action, possible: possible, zone: menu.zone)
     }
 
     private func zoneView(index: Int, zone: Zone, size: CGSize) -> some View {
@@ -501,13 +688,18 @@ struct LayoutCanvas: View {
     private func label(index: Int, zone: Zone, unit: CGRect) -> some View {
         let frame = layout.frame(of: zone, in: CGRect(origin: .zero, size: screen.size))
         let pixels = "\(Int((frame.width * screen.scale).rounded())) × \(Int((frame.height * screen.scale).rounded())) px"
-        let links = [linkText("↔", zone, .width), linkText("↕", zone, .height)].compactMap { $0 }
+        let shape = layout.aspect(of: zone).map { "▭ \(ConstraintText.name($0))" }
+        let links = [linkText("↔", zone, .width), linkText("↕", zone, .height), shape].compactMap { $0 }
+        // A constraint this display cannot meet is marked on the zones it is about.
+        let broken = layout.unmet.contains { ConstraintText.zones(of: $0, in: layout).contains(zone) }
         return VStack(spacing: 2) {
             Text("\(index + 1)").font(.title2.weight(.semibold))
             Text("\(percent(unit.width)) × \(percent(unit.height))").font(.caption)
             Text(pixels).font(.caption).foregroundColor(.secondary)
             if !links.isEmpty {
-                Text(links.joined(separator: "   ")).font(.caption.weight(.medium)).foregroundColor(.accentColor)
+                Text((broken ? "⚠ " : "") + links.joined(separator: "   "))
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(broken ? .orange : .accentColor)
             }
         }
         .lineLimit(1)
@@ -712,4 +904,8 @@ final class LayoutEditorWindow {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+}
+
+private extension String {
+    var capitalisedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

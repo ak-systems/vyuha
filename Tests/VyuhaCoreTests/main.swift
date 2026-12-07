@@ -344,6 +344,120 @@ do {
     check(repaired.activeID == library.layouts[0].id, "and is repaired on load")
 }
 
+// MARK: Shapes
+
+/// A zone's width over its height on a screen of the layout's shape.
+func shape(_ l: Layout, _ zone: Zone) -> Double {
+    let rect = l.unitRect(of: zone)
+    return Double(rect.width) * l.screenAspect / Double(rect.height)
+}
+
+do {
+    // Three columns on a 2.4 : 1 screen; the middle held to 16 : 9.
+    var l = Layout(name: "a", columns: 3, rows: 1)
+    check(l.fit(toAspect: 2.4), "fitted")
+    let middle = l.zones[1]
+    check(l.canSetAspect(16.0 / 9, for: [middle]), "a shape is offered")
+    check(l.setAspect(16.0 / 9, for: [middle]), "and set")
+    check(abs(shape(l, middle) - 16.0 / 9) < 1e-9, "the zone has the shape: \(l.columns)")
+    check(abs(l.columns[0] - l.columns[2]) < 1e-9, "the sides give way equally: \(l.columns)")
+    check(l.aspect(of: middle) == 16.0 / 9 && l.aspect(of: l.zones[0]) == nil, "and it is recorded on that zone only")
+    check(!l.canSetAspect(16.0 / 9, for: [middle]), "not offered twice")
+    check(l.unmet.isEmpty && l.isValid, "nothing unmet")
+
+    // The same layout on other screens.
+    let wider = l.fitted(toAspect: 3.2)
+    check(abs(shape(wider, middle) - 16.0 / 9) < 1e-9 && wider.unmet.isEmpty, "a wider screen gives it a narrower share: \(wider.columns)")
+    check(wider.columns[1] < l.columns[1], "narrower indeed")
+    var narrow = l
+    check(!narrow.fit(toAspect: 16.0 / 9), "on a 16 : 9 screen it would need the whole width")
+    check(narrow.columns == l.columns, "so the tracks stay")
+    check(narrow.unmet == [.aspect(AspectConstraint(zone: middle, ratio: 16.0 / 9))], "and the shape is reported unmet: \(narrow.unmet)")
+
+    // Dragging a side keeps the shape: the height is fixed, so the width is.
+    let before = l.columns
+    l.moveColumnDivider(0, to: 0.2)
+    check(abs(shape(l, middle) - 16.0 / 9) < 1e-9, "still 16 : 9 after a drag")
+    check(abs(l.columns[1] - before[1]) < 1e-9 && abs(l.columns[0] - 0.2) < 1e-9, "the zone slides instead: \(l.columns)")
+    l.moveColumnDivider(0, to: 0.5)
+    check(abs(l.columns[2] - Layout.minTrack) < 1e-9 && abs(l.columns[1] - before[1]) < 1e-9, "as far as the last column allows: \(l.columns)")
+
+    check(l.setAspect(nil, for: [middle]) && l.aspects.isEmpty, "freed")
+}
+
+do {
+    // A shape ties the two axes together.
+    var l = Layout(name: "g", columns: 3, rows: 2)
+    l.fit(toAspect: 2.4)
+    let corner = l.zones[0]
+    check(l.setAspect(1, for: [corner]), "a square corner")
+    check(abs(shape(l, corner) - 1) < 1e-9 && l.isValid, "square: \(l.columns) \(l.rows)")
+    l.moveRowDivider(0, to: 0.7)
+    check(abs(shape(l, corner) - 1) < 1e-9, "taller means wider: \(l.columns) \(l.rows)")
+    check(abs(l.rows[0] - 0.7) < 1e-9 && abs(l.columns[0] - 0.7 / 2.4) < 1e-9, "by exactly as much")
+
+    // With the corner's column held equal to the next, that one follows too.
+    check(l.setSameSize([l.zones[0], l.zones[1]], axis: .width), "columns 1 and 2 equal")
+    l.moveRowDivider(0, to: 0.6)
+    check(abs(l.columns[0] - 0.25) < 1e-9 && abs(l.columns[1] - 0.25) < 1e-9, "both follow the row: \(l.columns)")
+
+    // Splitting a neighbour leaves the shape; splitting the zone drops it.
+    let below = l.zones.first { $0.column == 0 && $0.row == 1 }!
+    check(l.split(below, .leftAndRight), "the zone below splits")
+    let wide = l.zones.first { $0.row == 0 && $0.column == 0 }!
+    check(wide.columnSpan == 2 && l.aspect(of: wide) == 1 && abs(shape(l, wide) - 1) < 1e-9, "the corner keeps its shape across both halves")
+    check(l.split(wide, .topAndBottom) && l.aspects.isEmpty && l.isValid, "and loses it when split itself")
+}
+
+do {
+    // Constraints that cannot hold together, and what is in the way.
+    var l = Layout(name: "x", columns: 3, rows: 1)
+    l.fit(toAspect: 3)
+    let (a, b, c) = (l.zones[0], l.zones[1], l.zones[2])
+    check(l.setAspect(1, for: [a]) && abs(l.columns[0] - 1.0 / 3) < 1e-9, "a square third")
+    check(l.setAspect(1.5, for: [b]) && abs(l.columns[1] - 0.5) < 1e-9, "next to a 3 : 2 half: \(l.columns)")
+    let snapshot = l
+    check(!l.canSetSameSize([a, b], axis: .width) && !l.setSameSize([a, b], axis: .width), "they cannot be the same width")
+    check(l == snapshot, "refused without a change")
+    // Without the half's shape both could be thirds; without the square's
+    // they would be halves, leaving the last column nothing.
+    check(l.obstacles(toSameSize: [a, b], axis: .width) == [.aspect(l.aspects[1])],
+          "the half's shape is in the way: \(l.obstacles(toSameSize: [a, b], axis: .width))")
+    check(!l.setAspect(1, for: [c]), "the last sixth cannot be square")
+    check(l.obstacles(toAspect: 1, for: [c]).count == 2, "for the same two reasons")
+    check(l.obstacles(toAspect: 0.5, for: [c]).isEmpty && l.canSetAspect(0.5, for: [c]), "but the sixth can be 1 : 2, which it is")
+
+    var plain = Layout(name: "p", columns: 3, rows: 2)
+    plain.merge(from: (1, 0), to: (2, 0))
+    let inner = plain.zones.first { $0.column == 1 && $0.row == 1 }!
+    check(plain.obstacles(toSameSize: [inner, plain.zones[1]], axis: .width).isEmpty, "nothing to blame when it is impossible in itself")
+    check(!plain.setAspect(40, for: [plain.zones[0]]), "a shape no track could give is refused")
+    check(!plain.setAspect(0, for: [plain.zones[0]]) && !plain.setAspect(.nan, for: [plain.zones[0]]), "as is nonsense")
+}
+
+do {
+    var library = LayoutLibrary.standard
+    library.layouts[0].fit(toAspect: 2.4)
+    library.layouts[0].setAspect(4.0 / 3, for: [library.layouts[0].zones[4]])
+    let loaded = try? LayoutLibrary(data: library.encoded())
+    check(loaded == library && loaded?.layouts[0].aspects.count == 1, "shapes round trip")
+
+    var old = try! JSONSerialization.jsonObject(with: LayoutLibrary.standard.encoded()) as! [String: Any]
+    var layouts = old["layouts"] as! [[String: Any]]
+    layouts[0]["aspects"] = nil
+    layouts[0]["screenAspect"] = nil
+    old["layouts"] = layouts
+    check((try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: old)))?.layouts[0].aspects.isEmpty == true, "a file without shapes loads")
+
+    var broken = try! JSONSerialization.jsonObject(with: library.encoded()) as! [String: Any]
+    layouts = broken["layouts"] as! [[String: Any]]
+    var aspects = layouts[0]["aspects"] as! [[String: Any]]
+    aspects[0]["ratio"] = -1
+    layouts[0]["aspects"] = aspects
+    broken["layouts"] = layouts
+    check((try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: broken))) == nil, "a negative shape is rejected")
+}
+
 // MARK: Splitting one zone
 
 do {

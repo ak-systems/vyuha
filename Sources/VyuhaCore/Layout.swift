@@ -77,6 +77,24 @@ public struct SizeConstraint: Codable, Equatable, Hashable {
     }
 }
 
+/// "This zone is this shape": its width over its height, in pixels on the
+/// screen. What that asks of the tracks depends on the screen's own shape.
+public struct AspectConstraint: Codable, Equatable, Hashable {
+    public var zone: Zone
+    public var ratio: Double
+
+    public init(zone: Zone, ratio: Double) {
+        self.zone = zone
+        self.ratio = ratio
+    }
+}
+
+/// Either kind of constraint.
+public enum Constraint: Hashable {
+    case size(SizeConstraint)
+    case aspect(AspectConstraint)
+}
+
 /// A named arrangement of zones: column and row tracks with relative sizes,
 /// and zones that each cover one cell or a rectangle of merged cells.
 /// Rows are numbered from the top.
@@ -96,9 +114,14 @@ public struct Layout: Codable, Equatable, Identifiable {
     public private(set) var rows: [Double]
     /// Covers every cell exactly once, in reading order.
     public private(set) var zones: [Zone]
-    /// Zones held to the same width or height as another. The track sizes
-    /// always satisfy every one of these.
+    /// Zones held to the same width or height as another.
     public private(set) var constraints: [SizeConstraint]
+    /// Zones held to a shape.
+    public private(set) var aspects: [AspectConstraint]
+    /// The shape (width over height) of the screen area the tracks were last
+    /// fitted to. On that screen they satisfy every constraint; for another,
+    /// see `fitted(toAspect:)`.
+    public private(set) var screenAspect: Double
 
     public init(id: UUID = UUID(), name: String, columns: [Double], rows: [Double], zones: [Zone]? = nil) {
         self.id = id
@@ -107,6 +130,8 @@ public struct Layout: Codable, Equatable, Identifiable {
         self.rows = Self.normalised(rows)
         self.zones = Self.sorted(zones ?? Self.cells(columns: columns.count, rows: rows.count))
         self.constraints = []
+        self.aspects = []
+        self.screenAspect = 1.6
     }
 
     /// Equal columns and rows, one zone per cell.
@@ -115,12 +140,12 @@ public struct Layout: Codable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, columns, rows, zones, constraints
+        case id, name, columns, rows, zones, constraints, aspects, screenAspect
         /// Read only: see `init(from:)`.
         case mirrorColumns, mirrorRows
     }
 
-    /// Files written before constraints existed have no such key. Older
+    /// Files written before a kind of constraint existed have no key for it. Older
     /// files have "mirror" switches instead, which kept the tracks the same
     /// size left and right (top and bottom): they become constraints between
     /// the zones on those tracks.
@@ -132,6 +157,8 @@ public struct Layout: Codable, Equatable, Identifiable {
         rows = try container.decode([Double].self, forKey: .rows)
         zones = try container.decode([Zone].self, forKey: .zones)
         constraints = try container.decodeIfPresent([SizeConstraint].self, forKey: .constraints) ?? []
+        aspects = try container.decodeIfPresent([AspectConstraint].self, forKey: .aspects) ?? []
+        screenAspect = try container.decodeIfPresent(Double.self, forKey: .screenAspect) ?? 1.6
         for (key, axis) in [(CodingKeys.mirrorColumns, Axis.width), (.mirrorRows, .height)]
         where try container.decodeIfPresent(Bool.self, forKey: key) == true {
             let count = tracks(axis).count
@@ -151,6 +178,8 @@ public struct Layout: Codable, Equatable, Identifiable {
         try container.encode(rows, forKey: .rows)
         try container.encode(zones, forKey: .zones)
         try container.encode(constraints, forKey: .constraints)
+        try container.encode(aspects, forKey: .aspects)
+        try container.encode(screenAspect, forKey: .screenAspect)
     }
 
     // MARK: Geometry
@@ -218,11 +247,11 @@ public struct Layout: Codable, Equatable, Identifiable {
     /// them, and the move stops where a track would
     /// become too small. A boundary they pin in place does not move.
     public mutating func moveColumnDivider(_ index: Int, to position: Double) {
-        columns = moved(columns, axis: .width, divider: index, to: position) ?? columns
+        self = moved(axis: .width, divider: index, to: position) ?? self
     }
 
     public mutating func moveRowDivider(_ index: Int, to position: Double) {
-        rows = moved(rows, axis: .height, divider: index, to: position) ?? rows
+        self = moved(axis: .height, divider: index, to: position) ?? self
     }
 
     /// Merges everything between two cells into one zone. The merged
@@ -296,6 +325,7 @@ public struct Layout: Codable, Equatable, Identifiable {
                 guard constraint.axis == axis else { return constraint }
                 return SizeConstraint(axis: axis, a: widened(constraint.a), b: widened(constraint.b))
             }
+            aspects = aspects.map { AspectConstraint(zone: $0.zone.with(widened($0.zone.span(axis)), axis), ratio: $0.ratio) }
             setTracks(sizes, axis)
         }
         zones = Self.sorted(zones)
@@ -325,27 +355,128 @@ public struct Layout: Codable, Equatable, Identifiable {
     /// constraint, or a track would have to become too small.
     @discardableResult
     public mutating func setSameSize(_ group: [Zone], axis: Axis) -> Bool {
-        var spans: [Span] = []
-        for zone in group {
-            guard zones.contains(zone) else { return false }
-            if !spans.contains(zone.span(axis)) { spans.append(zone.span(axis)) }
-        }
-        guard spans.count >= 2 else { return false }
-        var trial = self
-        for span in spans.dropFirst() where !trial.linkedSpans(spans[0], axis).contains(span) {
-            trial.constraints.append(SizeConstraint(axis: axis, a: spans[0], b: span))
-        }
+        guard let trial = tying(group, axis: axis) else { return false }
         guard trial.constraints != constraints else { return true } // held equal already
-        guard let solved = trial.solved(axis) else { return false }
-        trial.setTracks(solved, axis)
-        self = trial
+        guard let settled = trial.settled() else { return false }
+        self = settled
         return true
     }
 
     /// True when holding them equal is possible and not so already.
     public func canSetSameSize(_ group: [Zone], axis: Axis) -> Bool {
+        guard let trial = tying(group, axis: axis) else { return false }
+        return trial.constraints != constraints && trial.solved() != nil
+    }
+
+    /// The constraints that stand in the way of holding them equal: with any
+    /// one of these gone it could be done. Empty when it can be done already,
+    /// and when it cannot be done whatever else is removed.
+    public func obstacles(toSameSize group: [Zone], axis: Axis) -> [Constraint] {
+        tying(group, axis: axis)?.obstacles(among: self) ?? []
+    }
+
+    /// The layout with the zones tied together and the tracks not yet moved,
+    /// or nil when fewer than two of the zones differ in their tracks.
+    private func tying(_ group: [Zone], axis: Axis) -> Layout? {
+        var spans: [Span] = []
+        for zone in group {
+            guard zones.contains(zone) else { return nil }
+            if !spans.contains(zone.span(axis)) { spans.append(zone.span(axis)) }
+        }
+        guard spans.count >= 2 else { return nil }
         var trial = self
-        return trial.setSameSize(group, axis: axis) && trial.constraints != constraints
+        for span in spans.dropFirst() where !trial.linkedSpans(spans[0], axis).contains(span) {
+            trial.constraints.append(SizeConstraint(axis: axis, a: spans[0], b: span))
+        }
+        return trial
+    }
+
+    /// The shape a zone is held to, if any.
+    public func aspect(of zone: Zone) -> Double? {
+        aspects.first { $0.zone == zone }?.ratio
+    }
+
+    /// Holds each of the zones to a shape (width over height, on the screen
+    /// the layout is fitted to); `nil` lets them go. Returns false, changing
+    /// nothing, when the tracks cannot be made to give that shape.
+    @discardableResult
+    public mutating func setAspect(_ ratio: Double?, for group: [Zone]) -> Bool {
+        guard let ratio else {
+            aspects.removeAll { group.contains($0.zone) }
+            return true
+        }
+        guard let settled = shaping(group, ratio: ratio)?.settled() else { return false }
+        self = settled
+        return true
+    }
+
+    /// True when it is possible and not so already.
+    public func canSetAspect(_ ratio: Double, for group: [Zone]) -> Bool {
+        guard let trial = shaping(group, ratio: ratio) else { return false }
+        return Set(trial.aspects) != Set(aspects) && trial.solved() != nil
+    }
+
+    /// As `obstacles(toSameSize:axis:)`, for a shape.
+    public func obstacles(toAspect ratio: Double, for group: [Zone]) -> [Constraint] {
+        shaping(group, ratio: ratio)?.obstacles(among: self) ?? []
+    }
+
+    private func shaping(_ group: [Zone], ratio: Double) -> Layout? {
+        guard ratio.isFinite, ratio > 0, !group.isEmpty, group.allSatisfy(zones.contains) else { return nil }
+        var trial = self
+        trial.aspects.removeAll { group.contains($0.zone) }
+        for zone in group where !trial.aspects.contains(where: { $0.zone == zone }) {
+            trial.aspects.append(AspectConstraint(zone: zone, ratio: ratio))
+        }
+        return trial
+    }
+
+    /// For a layout that cannot be solved: the constraints it shares with
+    /// `original` any one of which, taken away, would let it be.
+    private func obstacles(among original: Layout) -> [Constraint] {
+        guard solved() == nil else { return [] }
+        var found: [Constraint] = []
+        for constraint in original.constraints {
+            var trial = self
+            trial.constraints.removeAll { $0 == constraint }
+            if trial.solved() != nil { found.append(.size(constraint)) }
+        }
+        for aspect in original.aspects where aspects.contains(aspect) {
+            var trial = self
+            trial.aspects.removeAll { $0 == aspect }
+            if trial.solved() != nil { found.append(.aspect(aspect)) }
+        }
+        return found
+    }
+
+    /// Fits the tracks to a screen of this shape (width over height), which
+    /// matters only to zones held to a shape. Returns false when the
+    /// constraints cannot all be met on such a screen; the tracks then stay
+    /// as they were, and `unmet` says which constraints they break.
+    @discardableResult
+    public mutating func fit(toAspect aspect: Double) -> Bool {
+        guard aspect.isFinite, aspect > 0 else { return false }
+        screenAspect = aspect
+        guard !aspects.isEmpty else { return true }
+        guard let settled = settled() else { return false }
+        self = settled
+        return true
+    }
+
+    public func fitted(toAspect aspect: Double) -> Layout {
+        var copy = self
+        copy.fit(toAspect: aspect)
+        return copy
+    }
+
+    /// The constraints the tracks do not meet on the screen they were last
+    /// fitted to. Empty except after a `fit` that failed.
+    public var unmet: [Constraint] {
+        let x = interior
+        let all = constraints.map(Constraint.size) + aspects.map(Constraint.aspect)
+        return zip(all, equations()).filter { _, equation in
+            abs(zip(equation.coefficients, x).reduce(0) { $0 + $1.0 * $1.1 } - equation.constant) > 1e-6
+        }.map(\.0)
     }
 
     /// Drops every constraint on the zones' widths (or heights). The tracks
@@ -396,6 +527,8 @@ public struct Layout: Codable, Equatable, Identifiable {
             }
         }
         guard covered.count == columns.count * rows.count else { return false }
+        guard screenAspect.isFinite, screenAspect > 0,
+              aspects.allSatisfy({ zones.contains($0.zone) && $0.ratio.isFinite && $0.ratio > 0 }) else { return false }
         return constraints.allSatisfy { constraint in
             let count = constraint.axis == .width ? columns.count : rows.count
             return [constraint.a, constraint.b].allSatisfy { $0.start >= 0 && $0.length >= 1 && $0.end <= count }
@@ -404,11 +537,12 @@ public struct Layout: Codable, Equatable, Identifiable {
 
     // MARK: Solving
     //
-    // Everything is done on the interior track boundaries x₁ … xₙ₋₁ (the
-    // outer two are fixed at 0 and 1). "Same size" constraints are linear
-    // equations in them, and a change is the smallest move of the boundaries
-    // that satisfies the equations: a boundary nothing ties down stays where
-    // it is, which is how a splitter is expected to behave.
+    // Everything is done on the interior track boundaries: the columns'
+    // x₁ … xₙ₋₁ followed by the rows' (the outer two of each are fixed at 0
+    // and 1). "Same size" is a linear equation in one axis's boundaries and a
+    // shape is one across both, and a change is the smallest move of the
+    // boundaries that satisfies the equations: a boundary nothing ties down
+    // stays where it is, which is how a splitter is expected to behave.
 
     private func tracks(_ axis: Axis) -> [Double] { axis == .width ? columns : rows }
 
@@ -416,63 +550,101 @@ public struct Layout: Codable, Equatable, Identifiable {
         if axis == .width { columns = tracks } else { rows = tracks }
     }
 
-    /// The equations the boundaries of one axis must satisfy.
-    private func equations(_ axis: Axis) -> [Equation] {
-        let n = tracks(axis).count
+    private var interior: [Double] {
+        Array(Self.edges(columns).dropFirst().dropLast()) + Array(Self.edges(rows).dropFirst().dropLast())
+    }
+
+    private func widths(_ boundaries: [Double]) -> (columns: [Double], rows: [Double]) {
+        let split = columns.count - 1
+        return (Self.widths(interior: Array(boundaries[..<split])), Self.widths(interior: Array(boundaries[split...])))
+    }
+
+    /// The layout with its boundaries moved. An axis they leave where it was
+    /// keeps its tracks to the last bit.
+    private func adopting(_ boundaries: [Double]) -> Layout {
+        let sizes = widths(boundaries)
+        var copy = self
+        if zip(sizes.columns, columns).contains(where: { abs($0 - $1) > 1e-12 }) { copy.columns = sizes.columns }
+        if zip(sizes.rows, rows).contains(where: { abs($0 - $1) > 1e-12 }) { copy.rows = sizes.rows }
+        return copy
+    }
+
+    /// The equations the boundaries must satisfy: one per size constraint,
+    /// then one per shape.
+    private func equations() -> [Equation] {
+        let columnCount = columns.count, rowCount = rows.count
+        let unknowns = columnCount - 1 + rowCount - 1
         var result: [Equation] = []
-        for constraint in constraints where constraint.axis == axis {
-            var equation = Equation(unknowns: n - 1) // (a.end - a.start) - (b.end - b.start) = 0
-            equation.add(1, atEdge: constraint.a.end, of: n)
-            equation.add(-1, atEdge: constraint.a.start, of: n)
-            equation.add(-1, atEdge: constraint.b.end, of: n)
-            equation.add(1, atEdge: constraint.b.start, of: n)
+        for constraint in constraints {
+            let (n, offset) = constraint.axis == .width ? (columnCount, 0) : (rowCount, columnCount - 1)
+            var equation = Equation(unknowns: unknowns) // (a.end - a.start) - (b.end - b.start) = 0
+            equation.add(1, atEdge: constraint.a.end, of: n, offset: offset)
+            equation.add(-1, atEdge: constraint.a.start, of: n, offset: offset)
+            equation.add(-1, atEdge: constraint.b.end, of: n, offset: offset)
+            equation.add(1, atEdge: constraint.b.start, of: n, offset: offset)
+            result.append(equation)
+        }
+        for aspect in aspects {
+            // width × screen width = ratio × height × screen height
+            let across = aspect.zone.span(.width), down = aspect.zone.span(.height)
+            let scale = aspect.ratio / screenAspect
+            var equation = Equation(unknowns: unknowns)
+            equation.add(1, atEdge: across.end, of: columnCount)
+            equation.add(-1, atEdge: across.start, of: columnCount)
+            equation.add(-scale, atEdge: down.end, of: rowCount, offset: columnCount - 1)
+            equation.add(scale, atEdge: down.start, of: rowCount, offset: columnCount - 1)
             result.append(equation)
         }
         return result
     }
 
-    /// The tracks after the smallest move that satisfies the axis's
-    /// equations, or nil if they contradict each other or a track would be
-    /// smaller than the minimum.
-    private func solved(_ axis: Axis) -> [Double]? {
-        let current = tracks(axis)
-        let interior = Array(Self.edges(current).dropFirst().dropLast())
-        guard let moved = Equation.nearest(to: interior, satisfying: equations(axis)) else { return nil }
-        let result = Self.widths(interior: moved)
-        return result.allSatisfy { $0 >= Self.minTrack - 1e-9 } ? result : nil
+    /// The boundaries after the smallest move that satisfies the equations,
+    /// or nil if they contradict each other or a track would be smaller than
+    /// the minimum.
+    private func solved() -> [Double]? {
+        guard let moved = Equation.nearest(to: interior, satisfying: equations()) else { return nil }
+        let sizes = widths(moved)
+        return (sizes.columns + sizes.rows).allSatisfy { $0 >= Self.minTrack - 1e-9 } ? moved : nil
     }
 
-    /// Brings one axis back in line after a change. If the constraints can no
-    /// longer be met they are dropped, and as a last
-    /// resort the tracks are made equal: the layout is never left broken.
+    /// The layout with every constraint met, or nil if that cannot be.
+    private func settled() -> Layout? {
+        solved().map(adopting)
+    }
+
+    /// Brings the layout back in line after a change along one axis. If the
+    /// constraints can no longer be met the shapes are dropped, then that
+    /// axis's size constraints, and as a last resort its tracks are made
+    /// equal: the layout is never left broken.
     private mutating func settle(_ axis: Axis) {
         pruneConstraints()
-        if let tracks = solved(axis) { return setTracks(tracks, axis) }
+        if let settled = settled() { return self = settled }
+        aspects.removeAll()
+        if let settled = settled() { return self = settled }
         constraints.removeAll { $0.axis == axis }
-        if let tracks = solved(axis) { return setTracks(tracks, axis) }
+        if let settled = settled() { return self = settled }
         setTracks(Self.normalised(Array(repeating: 1, count: tracks(axis).count)), axis)
     }
 
-    private func moved(_ weights: [Double], axis: Axis, divider: Int, to position: Double) -> [Double]? {
-        let n = weights.count
-        guard (0..<(n - 1)).contains(divider) else { return nil }
-        let old = Array(Self.edges(weights).dropFirst().dropLast())
+    private func moved(axis: Axis, divider: Int, to position: Double) -> Layout? {
+        guard (0..<(tracks(axis).count - 1)).contains(divider) else { return nil }
+        let old = interior
 
-        var pin = Equation(unknowns: n - 1)
-        pin.coefficients[divider] = 1
+        var pin = Equation(unknowns: old.count)
+        pin.coefficients[(axis == .width ? 0 : columns.count - 1) + divider] = 1
         pin.constant = min(max(position, 0), 1)
-        guard let target = Equation.nearest(to: old, satisfying: equations(axis) + [pin]) else { return nil }
+        guard let target = Equation.nearest(to: old, satisfying: equations() + [pin]) else { return nil }
 
         // The boundaries move in a straight line from old to target, so each
         // track's size is linear along the way: stop at the first one to
         // reach the minimum.
-        let before = Self.widths(interior: old), after = Self.widths(interior: target)
+        let before = widths(old), after = widths(target)
         var step = 1.0
-        for (a, b) in zip(before, after) where b < Self.minTrack && b < a {
+        for (a, b) in zip(before.columns + before.rows, after.columns + after.rows) where b < Self.minTrack && b < a {
             step = min(step, max(0, (a - Self.minTrack) / (a - b)))
         }
         guard step > 0 else { return nil }
-        return Self.widths(interior: zip(old, target).map { $0 + step * ($1 - $0) })
+        return adopting(zip(old, target).map { $0 + step * ($1 - $0) })
     }
 
     /// Constraints follow zones: one whose tracks no longer match a zone (it
@@ -483,6 +655,7 @@ public struct Layout: Codable, Equatable, Identifiable {
             let spans = Set(zones.map { $0.span(constraint.axis) })
             return constraint.a == constraint.b || !spans.contains(constraint.a) || !spans.contains(constraint.b)
         }
+        aspects.removeAll { !zones.contains($0.zone) }
     }
 
     // MARK: Internals
@@ -552,12 +725,13 @@ struct Equation {
     }
 
     /// Adds `value` × (boundary `edge` of `n` tracks). The outer boundaries
-    /// are the constants 0 and 1, not unknowns.
-    mutating func add(_ value: Double, atEdge edge: Int, of n: Int) {
+    /// are the constants 0 and 1, not unknowns. `offset` is where that
+    /// axis's boundaries start among the unknowns.
+    mutating func add(_ value: Double, atEdge edge: Int, of n: Int, offset: Int = 0) {
         if edge == n {
             constant -= value
         } else if edge > 0 {
-            coefficients[edge - 1] += value
+            coefficients[offset + edge - 1] += value
         }
     }
 
@@ -668,6 +842,7 @@ public extension Layout {
     /// called.
     func sameArrangement(as other: Layout) -> Bool {
         zones == other.zones && Set(constraints.map(\.unordered)) == Set(other.constraints.map(\.unordered))
+            && Set(aspects) == Set(other.aspects)
             && columns.count == other.columns.count && rows.count == other.rows.count
             && zip(columns, other.columns).allSatisfy { abs($0 - $1) < 1e-6 }
             && zip(rows, other.rows).allSatisfy { abs($0 - $1) < 1e-6 }
