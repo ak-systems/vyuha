@@ -550,7 +550,7 @@ struct LayoutCanvas: View {
         let several = selected.count >= 2
         let held = Self.isHeld(selected, in: layout)
         let rows = 3 + (isMerged ? 1 : 0) + (several ? 2 : 0) + (held ? 1 : 0)
-        let width: CGFloat = 290
+        let width: CGFloat = 330
         let height = CGFloat(rows) * 32 + 19
         let x = max(0, min(menu.point.x + 6, size.width - width))
         let y = max(0, min(menu.point.y + 6, size.height - height))
@@ -563,7 +563,7 @@ struct LayoutCanvas: View {
                 Image(systemName: "aspectratio").frame(width: 20)
                 Text("Aspect")
                 Spacer()
-                ForEach(["16:9", "4:3", "1:1", "9:16"], id: \.self) { name in
+                ForEach(["16:9", "16:10", "4:3", "1:1", "9:16"], id: \.self) { name in
                     chip(name, ConstraintText.presets.first { $0.name == name }!.ratio, menu)
                 }
             }
