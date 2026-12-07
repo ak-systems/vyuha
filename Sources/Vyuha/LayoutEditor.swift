@@ -345,13 +345,32 @@ enum ConstraintText {
         }
     }
 
-    /// "↔ 1 = 3" or "zone 2 at 16:9".
+    /// Tracks held to the same size, and the letter they go by in the
+    /// drawing. Letters run on from widths to heights, so each is used once.
+    struct Group {
+        let axis: Axis
+        let spans: [Span]
+        let letter: String
+        let color: Color
+    }
+
+    private static let colors: [Color] = [.purple, .teal, .green, .indigo, .brown, .pink]
+
+    static func groups(in layout: Layout) -> [Group] {
+        let all = [Axis.width, .height].flatMap { axis in layout.sizeGroups(axis).map { (axis, $0) } }
+        return all.enumerated().map { index, group in
+            Group(axis: group.0, spans: group.1, letter: String(UnicodeScalar(UInt8(65 + index % 26))),
+                  color: colors[index % colors.count])
+        }
+    }
+
+    /// "width A" or "zone 2 at 16:9".
     static func describe(_ constraint: Constraint, in layout: Layout) -> String {
         func number(_ zone: Zone?) -> String { zone.flatMap(layout.zones.firstIndex(of:)).map { String($0 + 1) } ?? "?" }
         switch constraint {
         case .size(let size):
-            let a = layout.zones.first { $0.span(size.axis) == size.a }, b = layout.zones.first { $0.span(size.axis) == size.b }
-            return "\(size.axis == .width ? "↔" : "↕") \(number(a)) = \(number(b))"
+            let letter = groups(in: layout).first { $0.axis == size.axis && $0.spans.contains(size.a) }?.letter ?? "?"
+            return "\(size.axis == .width ? "width" : "height") \(letter)"
         case .aspect(let aspect):
             return "zone \(number(aspect.zone)) at \(name(aspect.ratio))"
         }
@@ -657,6 +676,7 @@ struct LayoutCanvas: View {
             .overlay(RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(Color.accentColor.opacity(isSelected ? 1 : 0.7), lineWidth: isSelected ? 3 : 1.5))
             .overlay(label(index: index, zone: zone, unit: unit).padding(4))
+            .overlay(marks(for: zone))
             .frame(width: max(rect.width, 1), height: max(rect.height, 1))
             .contentShape(Rectangle())
             .position(x: rect.midX, y: rect.midY)
@@ -692,10 +712,13 @@ struct LayoutCanvas: View {
     private func label(index: Int, zone: Zone, unit: CGRect) -> some View {
         let frame = layout.frame(of: zone, in: CGRect(origin: .zero, size: screen.size))
         let pixels = "\(Int((frame.width * screen.scale).rounded())) × \(Int((frame.height * screen.scale).rounded())) px"
-        let shape = layout.aspect(of: zone).map { "▭ \(ConstraintText.name($0))" }
-        let links = [linkText("↔", zone, .width), linkText("↕", zone, .height), shape].compactMap { $0 }
-        // A constraint this display cannot meet is marked on the zones it is about.
-        let broken = layout.unmet.contains { ConstraintText.zones(of: $0, in: layout).contains(zone) }
+        // Same-size groups are drawn as lettered arrows (see `marks`); a
+        // ratio is written out. One this display cannot meet is in orange.
+        let links = [layout.aspect(of: zone).map { "▭ \(ConstraintText.name($0))" }].compactMap { $0 }
+        let broken = layout.unmet.contains {
+            if case .aspect(let aspect) = $0 { return aspect.zone == zone }
+            return false
+        }
         return VStack(spacing: 2) {
             Text("\(index + 1)").font(.title2.weight(.semibold))
             Text("\(percent(unit.width)) × \(percent(unit.height))").font(.caption)
@@ -710,9 +733,38 @@ struct LayoutCanvas: View {
         .minimumScaleFactor(0.6)
     }
 
-    private func linkText(_ symbol: String, _ zone: Zone, _ axis: Axis) -> String? {
-        let numbers = layout.linked(to: zone, axis: axis).compactMap { layout.zones.firstIndex(of: $0) }.map { String($0 + 1) }
-        return numbers.isEmpty ? nil : "\(symbol) = \(numbers.joined(separator: ", "))"
+    /// A lettered arrow along the bottom of a zone whose width is held equal
+    /// to others', and one up its left side for its height. Zones with the
+    /// same letter are the same size.
+    private func marks(for zone: Zone) -> some View {
+        let groups = ConstraintText.groups(in: layout)
+        let across = groups.first { $0.axis == .width && $0.spans.contains(zone.span(.width)) }
+        let down = groups.first { $0.axis == .height && $0.spans.contains(zone.span(.height)) }
+        return ZStack {
+            if let across {
+                DimensionMark(group: across, broken: isBroken(across))
+                    .frame(height: 16)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 7)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            if let down {
+                DimensionMark(group: down, broken: isBroken(down))
+                    .frame(width: 16)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// True when this display cannot keep the group equal.
+    private func isBroken(_ group: ConstraintText.Group) -> Bool {
+        layout.unmet.contains {
+            if case .size(let size) = $0 { return size.axis == group.axis && group.spans.contains(size.a) }
+            return false
+        }
     }
 
     private func handleView(_ handle: Handle, size: CGSize) -> some View {
@@ -779,6 +831,56 @@ struct LayoutCanvas: View {
 
     private func percent(_ fraction: CGFloat) -> String {
         "\(Int((fraction * 100).rounded()))%"
+    }
+}
+
+/// A dimension line with an arrowhead at each end and the group's letter in
+/// the middle: across for a width, up and down for a height.
+private struct DimensionMark: View {
+    let group: ConstraintText.Group
+    let broken: Bool
+
+    var body: some View {
+        let color = broken ? Color.orange : group.color
+        ZStack {
+            Arrow(vertical: group.axis == .height).stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            Text(broken ? "⚠ \(group.letter)" : group.letter)
+                .font(.caption2.weight(.bold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(color))
+        }
+        .help("\(group.axis == .width ? "Width" : "Height") \(group.letter): zones with this mark are the same \(group.axis == .width ? "width" : "height")")
+    }
+
+    private struct Arrow: Shape {
+        let vertical: Bool
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            let head: CGFloat = 4
+            if vertical {
+                let x = rect.midX
+                path.move(to: CGPoint(x: x, y: rect.minY))
+                path.addLine(to: CGPoint(x: x, y: rect.maxY))
+                for (y, direction) in [(rect.minY, CGFloat(1)), (rect.maxY, -1)] {
+                    path.move(to: CGPoint(x: x - head, y: y + direction * head))
+                    path.addLine(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: x + head, y: y + direction * head))
+                }
+            } else {
+                let y = rect.midY
+                path.move(to: CGPoint(x: rect.minX, y: y))
+                path.addLine(to: CGPoint(x: rect.maxX, y: y))
+                for (x, direction) in [(rect.minX, CGFloat(1)), (rect.maxX, -1)] {
+                    path.move(to: CGPoint(x: x + direction * head, y: y - head))
+                    path.addLine(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: x + direction * head, y: y + head))
+                }
+            }
+            return path
+        }
     }
 }
 

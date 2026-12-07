@@ -34,7 +34,9 @@ than one display connected, each display has its own entry and its own layout.
   With two or more selected, **Same Width** or **Same Height**, under the
   drawing or in the right-click menu, holds them equal: they then resize
   together, and a line that would break the constraint does not move. For
-  equal sides around a wider middle, select the two sides. **Remove
+  equal sides around a wider middle, select the two sides. Zones held to the
+  same width carry an arrow along the bottom with the group's letter, and
+  those held to the same height one up the side: same letter, same size. **Remove
   Constraints** lets the selected zones go. A choice that cannot be met (one
   zone inside another, or contradicting another constraint) is greyed out.
 - **Aspect Ratio** holds the selected zones to a width-to-height ratio

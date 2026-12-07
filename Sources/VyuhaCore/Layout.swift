@@ -494,6 +494,16 @@ public struct Layout: Codable, Equatable, Identifiable {
         return zones.filter { spans.contains($0.span(axis)) }
     }
 
+    /// The sets of tracks held to the same size on this axis, each set in
+    /// order, the sets in order of their first tracks.
+    public func sizeGroups(_ axis: Axis) -> [[Span]] {
+        var groups: [[Span]] = []
+        for constraint in constraints where constraint.axis == axis && !groups.contains(where: { $0.contains(constraint.a) }) {
+            groups.append(linkedSpans(constraint.a, axis).sorted { ($0.start, $0.length) < ($1.start, $1.length) })
+        }
+        return groups.sorted { ($0[0].start, $0[0].length) < ($1[0].start, $1[0].length) }
+    }
+
     /// The tracks held equal to `span`, itself included.
     private func linkedSpans(_ span: Span, _ axis: Axis) -> Set<Span> {
         var group: Set<Span> = [span]
