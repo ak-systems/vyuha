@@ -21,6 +21,30 @@ public struct Zone: Codable, Equatable, Hashable {
     public func contains(column: Int, row: Int) -> Bool {
         columns.contains(column) && rows.contains(row)
     }
+
+    /// The tracks the zone covers along one axis.
+    public func span(_ axis: Axis) -> Span {
+        axis == .width ? Span(start: column, length: columnSpan) : Span(start: row, length: rowSpan)
+    }
+}
+
+public enum Axis: String, Codable, Hashable {
+    case width, height
+}
+
+/// A run of adjacent columns or rows.
+public struct Span: Codable, Equatable, Hashable {
+    public var start: Int
+    public var length: Int
+    public var end: Int { start + length }
+}
+
+/// "These tracks together are as wide (or tall) as those." Set from a zone
+/// (`a`) to another zone (`b`), and holds both ways.
+public struct SizeConstraint: Codable, Equatable, Hashable {
+    public var axis: Axis
+    public var a: Span
+    public var b: Span
 }
 
 /// A named arrangement of zones: column and row tracks with relative sizes,
@@ -29,7 +53,7 @@ public struct Zone: Codable, Equatable, Hashable {
 public struct Layout: Codable, Equatable, Identifiable {
     public static let maxColumns = 6
     public static let maxRows = 4
-    /// The smallest a track may be dragged to, as a fraction of the screen.
+    /// The smallest a track may become, as a fraction of the screen.
     public static let minTrack = 0.08
     /// The drop target is the centre of each zone: this fraction of its width
     /// and height. Dropping outside every target moves the window normally.
@@ -45,6 +69,9 @@ public struct Layout: Codable, Equatable, Identifiable {
     /// Keep the left and right (top and bottom) tracks the same size.
     public private(set) var mirrorColumns: Bool
     public private(set) var mirrorRows: Bool
+    /// Zones held to the same width or height as another. The track sizes
+    /// always satisfy every one of these, and the mirror switches.
+    public private(set) var constraints: [SizeConstraint]
 
     public init(id: UUID = UUID(), name: String, columns: [Double], rows: [Double], zones: [Zone]? = nil,
                 mirrorColumns: Bool = false, mirrorRows: Bool = false) {
@@ -52,15 +79,28 @@ public struct Layout: Codable, Equatable, Identifiable {
         self.name = name
         self.columns = Self.normalised(columns)
         self.rows = Self.normalised(rows)
-        self.zones = []
+        self.zones = Self.sorted(zones ?? Self.cells(columns: columns.count, rows: rows.count))
         self.mirrorColumns = mirrorColumns
         self.mirrorRows = mirrorRows
-        self.zones = Self.sorted(zones ?? Self.cells(columns: columns.count, rows: rows.count))
+        self.constraints = []
     }
 
     /// Equal columns and rows, one zone per cell.
     public init(name: String, columns: Int, rows: Int) {
         self.init(name: name, columns: Array(repeating: 1, count: columns), rows: Array(repeating: 1, count: rows))
+    }
+
+    /// Files written before constraints existed have no such key.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        columns = try container.decode([Double].self, forKey: .columns)
+        rows = try container.decode([Double].self, forKey: .rows)
+        zones = try container.decode([Zone].self, forKey: .zones)
+        mirrorColumns = try container.decode(Bool.self, forKey: .mirrorColumns)
+        mirrorRows = try container.decode(Bool.self, forKey: .mirrorRows)
+        constraints = try container.decodeIfPresent([SizeConstraint].self, forKey: .constraints) ?? []
     }
 
     // MARK: Geometry
@@ -112,41 +152,45 @@ public struct Layout: Codable, Equatable, Identifiable {
     // MARK: Editing
 
     public mutating func setColumnCount(_ count: Int) {
-        let count = min(max(count, 1), Self.maxColumns)
-        columns = Self.resized(columns, to: count, mirrored: mirrorColumns)
+        columns = Self.resized(columns, to: min(max(count, 1), Self.maxColumns))
         refit()
+        settle(.width)
     }
 
     public mutating func setRowCount(_ count: Int) {
-        let count = min(max(count, 1), Self.maxRows)
-        rows = Self.resized(rows, to: count, mirrored: mirrorRows)
+        rows = Self.resized(rows, to: min(max(count, 1), Self.maxRows))
         refit()
+        settle(.height)
     }
 
     /// Moves the boundary after column `index` to `position` (a fraction from
-    /// the left). When mirrored, the opposite boundary moves the same distance
-    /// the other way, and a boundary on the centre line stays put.
+    /// the left). Other boundaries move only as far as the mirror switch and
+    /// the constraints make them, and the move stops where a track would
+    /// become too small. A boundary they pin in place does not move.
     public mutating func moveColumnDivider(_ index: Int, to position: Double) {
-        columns = Self.moved(columns, divider: index, to: position, mirrored: mirrorColumns) ?? columns
+        columns = moved(columns, axis: .width, divider: index, to: position) ?? columns
     }
 
     public mutating func moveRowDivider(_ index: Int, to position: Double) {
-        rows = Self.moved(rows, divider: index, to: position, mirrored: mirrorRows) ?? rows
+        rows = moved(rows, axis: .height, divider: index, to: position) ?? rows
     }
 
     public mutating func setMirrorColumns(_ on: Bool) {
         mirrorColumns = on
-        if on { columns = Self.symmetrised(columns) }
+        settle(.width)
     }
 
     public mutating func setMirrorRows(_ on: Bool) {
         mirrorRows = on
-        if on { rows = Self.symmetrised(rows) }
+        settle(.height)
     }
 
+    /// Equal tracks, as far as the constraints allow.
     public mutating func equalise() {
         columns = Self.normalised(Array(repeating: 1, count: columns.count))
         rows = Self.normalised(Array(repeating: 1, count: rows.count))
+        settle(.width)
+        settle(.height)
     }
 
     /// Merges everything between two cells into one zone. The merged
@@ -171,6 +215,7 @@ public struct Layout: Codable, Equatable, Identifiable {
         zones.append(Zone(column: columnRange.lowerBound, row: rowRange.lowerBound,
                           columnSpan: columnRange.count, rowSpan: rowRange.count))
         zones = Self.sorted(zones)
+        pruneConstraints()
     }
 
     /// Splits a merged zone back into its cells.
@@ -183,10 +228,62 @@ public struct Layout: Codable, Equatable, Identifiable {
             }
         }
         zones = Self.sorted(zones)
+        pruneConstraints()
     }
 
-    /// True when the tracks are sane and the zones cover every cell exactly
-    /// once. Checked on anything read from disk.
+    // MARK: Constraints
+
+    /// Holds `zone` to the same width (or height) as `other`, replacing any
+    /// zone it was held to before; `nil` frees it. The tracks move the least
+    /// they can to make it so. Returns false, changing nothing, when the two
+    /// cannot be equal: one lies inside the other, it contradicts another
+    /// constraint, or a track would have to become too small.
+    @discardableResult
+    public mutating func setSameSize(_ zone: Zone, as other: Zone?, axis: Axis) -> Bool {
+        guard zones.contains(zone) else { return false }
+        var trial = self
+        trial.constraints.removeAll { $0.axis == axis && $0.a == zone.span(axis) }
+        if let other {
+            guard zones.contains(other), other.span(axis) != zone.span(axis) else { return false }
+            trial.constraints.append(SizeConstraint(axis: axis, a: zone.span(axis), b: other.span(axis)))
+            guard let solved = trial.solved(axis) else { return false }
+            trial.setTracks(solved, axis)
+        }
+        self = trial
+        return true
+    }
+
+    /// The zone that `zone` was set to match on this axis, if any.
+    public func target(of zone: Zone, axis: Axis) -> Zone? {
+        guard let constraint = constraints.first(where: { $0.axis == axis && $0.a == zone.span(axis) }) else { return nil }
+        return zones.first { $0.span(axis) == constraint.b }
+    }
+
+    /// Every zone held to the same size as `zone` on this axis, whichever of
+    /// the two the constraint was set from.
+    public func linked(to zone: Zone, axis: Axis) -> [Zone] {
+        let span = zone.span(axis)
+        let spans = constraints.filter { $0.axis == axis }.compactMap { c -> Span? in
+            c.a == span ? c.b : (c.b == span ? c.a : nil)
+        }
+        return zones.filter { spans.contains($0.span(axis)) }
+    }
+
+    /// The zones `zone` could be held equal to on this axis: those covering
+    /// different tracks, for which the result is possible.
+    public func candidates(for zone: Zone, axis: Axis) -> [Zone] {
+        var seen = Set<Span>()
+        return zones.filter { other in
+            let span = other.span(axis)
+            guard span != zone.span(axis), seen.insert(span).inserted else { return false }
+            var trial = self
+            return trial.setSameSize(zone, as: other, axis: axis)
+        }
+    }
+
+    /// True when the tracks are sane, the zones cover every cell exactly
+    /// once, and the constraints name tracks that exist. Checked on anything
+    /// read from disk.
     public var isValid: Bool {
         guard (1...Self.maxColumns).contains(columns.count), (1...Self.maxRows).contains(rows.count),
               columns.allSatisfy({ $0 > 0 && $0.isFinite }), rows.allSatisfy({ $0 > 0 && $0.isFinite }),
@@ -201,7 +298,103 @@ public struct Layout: Codable, Equatable, Identifiable {
                 }
             }
         }
-        return covered.count == columns.count * rows.count
+        guard covered.count == columns.count * rows.count else { return false }
+        return constraints.allSatisfy { constraint in
+            let count = constraint.axis == .width ? columns.count : rows.count
+            return [constraint.a, constraint.b].allSatisfy { $0.start >= 0 && $0.length >= 1 && $0.end <= count }
+        }
+    }
+
+    // MARK: Solving
+    //
+    // Everything is done on the interior track boundaries x₁ … xₙ₋₁ (the
+    // outer two are fixed at 0 and 1). Mirroring and "same size" are linear
+    // equations in them, and a change is the smallest move of the boundaries
+    // that satisfies the equations: a boundary nothing ties down stays where
+    // it is, which is how a splitter is expected to behave.
+
+    private func tracks(_ axis: Axis) -> [Double] { axis == .width ? columns : rows }
+
+    private mutating func setTracks(_ tracks: [Double], _ axis: Axis) {
+        if axis == .width { columns = tracks } else { rows = tracks }
+    }
+
+    /// The equations the boundaries of one axis must satisfy.
+    private func equations(_ axis: Axis) -> [Equation] {
+        let n = tracks(axis).count
+        var result: [Equation] = []
+        if axis == .width ? mirrorColumns : mirrorRows {
+            for k in 1..<max(n, 1) where k <= n - k {
+                var equation = Equation(unknowns: n - 1) // x_k + x_(n-k) = 1
+                equation.add(1, atEdge: k, of: n)
+                equation.add(1, atEdge: n - k, of: n)
+                equation.constant += 1
+                result.append(equation)
+            }
+        }
+        for constraint in constraints where constraint.axis == axis {
+            var equation = Equation(unknowns: n - 1) // (a.end - a.start) - (b.end - b.start) = 0
+            equation.add(1, atEdge: constraint.a.end, of: n)
+            equation.add(-1, atEdge: constraint.a.start, of: n)
+            equation.add(-1, atEdge: constraint.b.end, of: n)
+            equation.add(1, atEdge: constraint.b.start, of: n)
+            result.append(equation)
+        }
+        return result
+    }
+
+    /// The tracks after the smallest move that satisfies the axis's
+    /// equations, or nil if they contradict each other or a track would be
+    /// smaller than the minimum.
+    private func solved(_ axis: Axis) -> [Double]? {
+        let current = tracks(axis)
+        let interior = Array(Self.edges(current).dropFirst().dropLast())
+        guard let moved = Equation.nearest(to: interior, satisfying: equations(axis)) else { return nil }
+        let result = Self.widths(interior: moved)
+        return result.allSatisfy { $0 >= Self.minTrack - 1e-9 } ? result : nil
+    }
+
+    /// Brings one axis back in line after a change. If the constraints can no
+    /// longer be met they are dropped, then the mirror switch, and as a last
+    /// resort the tracks are made equal: the layout is never left broken.
+    private mutating func settle(_ axis: Axis) {
+        pruneConstraints()
+        if let tracks = solved(axis) { return setTracks(tracks, axis) }
+        constraints.removeAll { $0.axis == axis }
+        if let tracks = solved(axis) { return setTracks(tracks, axis) }
+        setTracks(Self.normalised(Array(repeating: 1, count: tracks(axis).count)), axis)
+    }
+
+    private func moved(_ weights: [Double], axis: Axis, divider: Int, to position: Double) -> [Double]? {
+        let n = weights.count
+        guard (0..<(n - 1)).contains(divider) else { return nil }
+        let old = Array(Self.edges(weights).dropFirst().dropLast())
+
+        var pin = Equation(unknowns: n - 1)
+        pin.coefficients[divider] = 1
+        pin.constant = min(max(position, 0), 1)
+        guard let target = Equation.nearest(to: old, satisfying: equations(axis) + [pin]) else { return nil }
+
+        // The boundaries move in a straight line from old to target, so each
+        // track's size is linear along the way: stop at the first one to
+        // reach the minimum.
+        let before = Self.widths(interior: old), after = Self.widths(interior: target)
+        var step = 1.0
+        for (a, b) in zip(before, after) where b < Self.minTrack && b < a {
+            step = min(step, max(0, (a - Self.minTrack) / (a - b)))
+        }
+        guard step > 0 else { return nil }
+        return Self.widths(interior: zip(old, target).map { $0 + step * ($1 - $0) })
+    }
+
+    /// Constraints follow zones: one whose tracks no longer match a zone (it
+    /// was merged, split or its tracks removed) is dropped rather than left
+    /// to act unseen.
+    private mutating func pruneConstraints() {
+        constraints.removeAll { constraint in
+            let spans = Set(zones.map { $0.span(constraint.axis) })
+            return constraint.a == constraint.b || !spans.contains(constraint.a) || !spans.contains(constraint.b)
+        }
     }
 
     // MARK: Internals
@@ -243,53 +436,97 @@ public struct Layout: Codable, Equatable, Identifiable {
         return edges
     }
 
+    private static func widths(interior: [Double]) -> [Double] {
+        let edges = [0.0] + interior + [1.0]
+        return (0..<(edges.count - 1)).map { edges[$0 + 1] - edges[$0] }
+    }
+
     private static func track(at position: CGFloat, edges: [Double]) -> Int {
         let index = edges.dropFirst().firstIndex { Double(position) < $0 } ?? edges.count - 1
         return min(max(index - 1, 0), edges.count - 2)
     }
 
-    private static func symmetrised(_ weights: [Double]) -> [Double] {
-        let n = weights.count
-        return normalised((0..<n).map { (weights[$0] + weights[n - 1 - $0]) / 2 })
-    }
-
-    private static func resized(_ weights: [Double], to count: Int, mirrored: Bool) -> [Double] {
+    private static func resized(_ weights: [Double], to count: Int) -> [Double] {
         var result = Array(weights.prefix(count))
         let mean = weights.reduce(0, +) / Double(weights.count)
         while result.count < count { result.append(mean) }
-        result = normalised(result)
-        return mirrored ? symmetrised(result) : result
+        return normalised(result)
+    }
+}
+
+/// One linear equation in the interior track boundaries: coefficients · x = constant.
+struct Equation {
+    var coefficients: [Double]
+    var constant = 0.0
+
+    init(unknowns: Int) {
+        coefficients = Array(repeating: 0, count: max(unknowns, 0))
     }
 
-    private static func moved(_ weights: [Double], divider: Int, to position: Double, mirrored: Bool) -> [Double]? {
-        let n = weights.count
-        var edge = divider + 1
-        guard (1..<n).contains(edge) else { return nil }
-        var edges = Self.edges(weights)
-        var target = position
-        var partner: Int?
+    /// Adds `value` × (boundary `edge` of `n` tracks). The outer boundaries
+    /// are the constants 0 and 1, not unknowns.
+    mutating func add(_ value: Double, atEdge edge: Int, of n: Int) {
+        if edge == n {
+            constant -= value
+        } else if edge > 0 {
+            coefficients[edge - 1] += value
+        }
+    }
 
-        if mirrored {
-            let opposite = n - edge
-            if opposite == edge { return nil } // on the centre line
-            if edge > opposite { // work on the left one of the pair
-                edge = opposite
-                target = 1 - position
+    /// The point nearest `x` that satisfies every equation, or nil if they
+    /// contradict each other. Equations that repeat others are ignored.
+    static func nearest(to x: [Double], satisfying equations: [Equation]) -> [Double]? {
+        let tolerance = 1e-9
+        // Keep an independent set: reduce each equation by those kept so far.
+        var kept: [Equation] = []     // original form
+        var reduced: [Equation] = []  // row-echelon form, for the independence test
+        var pivots: [Int] = []
+        for equation in equations {
+            var row = equation
+            for (other, pivot) in zip(reduced, pivots) where abs(row.coefficients[pivot]) > 0 {
+                let factor = row.coefficients[pivot] / other.coefficients[pivot]
+                for i in row.coefficients.indices { row.coefficients[i] -= factor * other.coefficients[i] }
+                row.constant -= factor * other.constant
             }
-            partner = n - edge
+            guard let pivot = row.coefficients.indices.max(by: { abs(row.coefficients[$0]) < abs(row.coefficients[$1]) }),
+                  abs(row.coefficients[pivot]) > tolerance else {
+                if abs(row.constant) > tolerance { return nil } // 0 = something: contradiction
+                continue
+            }
+            kept.append(equation)
+            reduced.append(row)
+            pivots.append(pivot)
         }
+        guard !kept.isEmpty else { return x }
 
-        let lower = edges[edge - 1] + minTrack
-        let upper: Double
-        if let partner, partner == edge + 1 {
-            upper = (1 - minTrack) / 2 // the track between the pair shrinks from both sides
-        } else {
-            upper = edges[edge + 1] - minTrack
+        // x' = x − Aᵀy, where (A Aᵀ) y = A x − b.
+        let m = kept.count
+        var matrix = (0..<m).map { i in
+            (0..<m).map { j in zip(kept[i].coefficients, kept[j].coefficients).reduce(0) { $0 + $1.0 * $1.1 } }
         }
-        guard lower <= upper else { return nil }
-        edges[edge] = min(max(target, lower), upper)
-        if let partner { edges[partner] = 1 - edges[edge] }
-        return (0..<n).map { edges[$0 + 1] - edges[$0] }
+        var rhs = kept.map { zip($0.coefficients, x).reduce(0) { $0 + $1.0 * $1.1 } - $0.constant }
+        for column in 0..<m { // Gaussian elimination with partial pivoting
+            let best = (column..<m).max { abs(matrix[$0][column]) < abs(matrix[$1][column]) }!
+            guard abs(matrix[best][column]) > 1e-12 else { return nil }
+            matrix.swapAt(column, best)
+            rhs.swapAt(column, best)
+            for row in (column + 1)..<m {
+                let factor = matrix[row][column] / matrix[column][column]
+                for k in column..<m { matrix[row][k] -= factor * matrix[column][k] }
+                rhs[row] -= factor * rhs[column]
+            }
+        }
+        var y = Array(repeating: 0.0, count: m)
+        for row in stride(from: m - 1, through: 0, by: -1) {
+            var sum = rhs[row]
+            for k in (row + 1)..<m { sum -= matrix[row][k] * y[k] }
+            y[row] = sum / matrix[row][row]
+        }
+        var result = x
+        for (equation, multiplier) in zip(kept, y) {
+            for i in result.indices { result[i] -= equation.coefficients[i] * multiplier }
+        }
+        return result
     }
 }
 

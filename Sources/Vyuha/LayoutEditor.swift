@@ -2,21 +2,35 @@ import AppKit
 import SwiftUI
 import VyuhaCore
 
-/// SwiftUI has a `Layout` of its own; in this app the word means ours.
+/// SwiftUI has a `Layout` and an `Axis` of its own; in this app the words
+/// mean ours.
 typealias Layout = VyuhaCore.Layout
+typealias Axis = VyuhaCore.Axis
+
+/// The screen the editor's drawing stands for.
+struct ScreenMetrics {
+    /// The usable area in points (what windows are sized in).
+    var size: CGSize
+    /// Pixels per point: 1 on a standard display, 2 on Retina.
+    var scale: CGFloat
+
+    var aspect: CGFloat { size.width / max(size.height, 1) }
+}
 
 /// The Layouts window: the saved layouts on the left, and on the right the
 /// selected one's settings above a scale drawing of the screen to arrange.
 struct LayoutEditorView: View {
     @ObservedObject var store: LayoutStore
-    /// Width over height of the screen the drawing stands for.
-    let aspect: CGFloat
+    let screen: ScreenMetrics
     @State private var selection: UUID?
+    /// The zone whose constraints are shown under the drawing.
+    @State private var zone: Zone?
 
-    init(store: LayoutStore, aspect: CGFloat, initialSelection: UUID? = nil) {
+    init(store: LayoutStore, screen: ScreenMetrics, initialSelection: UUID? = nil, initialZone: Zone? = nil) {
         self.store = store
-        self.aspect = aspect
+        self.screen = screen
         _selection = State(initialValue: initialSelection ?? store.library.activeID)
+        _zone = State(initialValue: initialZone)
     }
 
     private var selected: Layout? {
@@ -33,7 +47,8 @@ struct LayoutEditorView: View {
                 Text("Select a layout").foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 820, minHeight: 460)
+        .frame(minWidth: 860, minHeight: 520)
+        .onChange(of: selection) { _ in zone = nil }
     }
 
     private var sidebar: some View {
@@ -107,9 +122,11 @@ struct LayoutEditorView: View {
                 Spacer()
             }
 
-            LayoutCanvas(layout: layout, edit: { store.update(id, $0) })
-                .aspectRatio(aspect, contentMode: .fit)
+            LayoutCanvas(layout: layout, screen: screen, selected: $zone, edit: { store.update(id, $0) })
+                .aspectRatio(screen.aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            constraintBar(layout)
 
             Text("Drag a line to resize. Drag from one zone to another to merge them. Double-click a merged zone to split it.")
                 .font(.callout)
@@ -117,12 +134,52 @@ struct LayoutEditorView: View {
         }
         .padding(20)
     }
+
+    /// For the clicked zone: which other zone, if any, it must match in width
+    /// and in height.
+    @ViewBuilder
+    private func constraintBar(_ layout: Layout) -> some View {
+        if let zone, let index = layout.zones.firstIndex(of: zone) {
+            HStack(spacing: 16) {
+                Text("Zone \(index + 1)").fontWeight(.semibold)
+                constraintPicker("Width", layout: layout, zone: zone, axis: .width)
+                constraintPicker("Height", layout: layout, zone: zone, axis: .height)
+                Spacer()
+            }
+        } else {
+            Text("Click a zone to keep its width or height the same as another zone's.")
+                .font(.callout)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func constraintPicker(_ title: String, layout: Layout, zone: Zone, axis: Axis) -> some View {
+        let current = layout.target(of: zone, axis: axis)
+        var options = layout.candidates(for: zone, axis: axis)
+        if let current, !options.contains(current) { options.append(current) }
+        let id = layout.id
+        let choice = Binding<Zone?>(
+            get: { current },
+            set: { other in store.update(id) { $0.setSameSize(zone, as: other, axis: axis) } }
+        )
+        return Picker(title, selection: choice) {
+            Text("Free").tag(Zone?.none)
+            ForEach(options, id: \.self) { other in
+                Text("Same as zone \((layout.zones.firstIndex(of: other) ?? 0) + 1)").tag(Zone?.some(other))
+            }
+        }
+        .frame(width: 230)
+        .disabled(options.isEmpty)
+        .help(options.isEmpty ? "No other zone it could match" : "Keep this zone's \(title.lowercased()) equal to another zone's")
+    }
 }
 
-/// A scale drawing of the screen: zones to merge and split, and the lines
-/// between them to drag.
+/// A scale drawing of the screen: zones to select, merge and split, and the
+/// lines between them to drag.
 struct LayoutCanvas: View {
     let layout: Layout
+    let screen: ScreenMetrics
+    @Binding var selected: Zone?
     let edit: ((inout Layout) -> Void) -> Void
     /// While dragging across zones: the layout as it would be after the merge.
     @State private var merged: Layout?
@@ -169,20 +226,17 @@ struct LayoutCanvas: View {
     private func zoneView(index: Int, zone: Zone, size: CGSize) -> some View {
         let unit = layout.unitRect(of: zone)
         let rect = scaled(unit, size).insetBy(dx: gap / 2, dy: gap / 2)
+        let isSelected = selected == zone
         return RoundedRectangle(cornerRadius: 8)
-            .fill(Color.accentColor.opacity(0.22))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5))
-            .overlay(
-                VStack(spacing: 2) {
-                    Text("\(index + 1)").font(.title2.weight(.semibold))
-                    Text("\(percent(unit.width)) × \(percent(unit.height))").font(.caption).foregroundColor(.secondary)
-                }
-                .padding(4)
-            )
+            .fill(Color.accentColor.opacity(isSelected ? 0.4 : 0.22))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.accentColor.opacity(isSelected ? 1 : 0.7), lineWidth: isSelected ? 3 : 1.5))
+            .overlay(label(index: index, zone: zone, unit: unit).padding(4))
             .frame(width: max(rect.width, 1), height: max(rect.height, 1))
             .contentShape(Rectangle())
             .position(x: rect.midX, y: rect.midY)
             .onTapGesture(count: 2) { edit { $0.split(zone) } }
+            .onTapGesture { selected = isSelected ? nil : zone }
             .gesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
                     .onChanged { drag in
@@ -196,6 +250,29 @@ struct LayoutCanvas: View {
                         edit { $0.merge(from: from, to: to) }
                     }
             )
+    }
+
+    /// The zone's number, its share of the screen, its size in pixels, and
+    /// the zones it is held equal to.
+    private func label(index: Int, zone: Zone, unit: CGRect) -> some View {
+        let frame = layout.frame(of: zone, in: CGRect(origin: .zero, size: screen.size))
+        let pixels = "\(Int((frame.width * screen.scale).rounded())) × \(Int((frame.height * screen.scale).rounded())) px"
+        let links = [linkText("↔", zone, .width), linkText("↕", zone, .height)].compactMap { $0 }
+        return VStack(spacing: 2) {
+            Text("\(index + 1)").font(.title2.weight(.semibold))
+            Text("\(percent(unit.width)) × \(percent(unit.height))").font(.caption)
+            Text(pixels).font(.caption).foregroundColor(.secondary)
+            if !links.isEmpty {
+                Text(links.joined(separator: "   ")).font(.caption.weight(.medium)).foregroundColor(.accentColor)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+    }
+
+    private func linkText(_ symbol: String, _ zone: Zone, _ axis: Axis) -> String? {
+        let numbers = layout.linked(to: zone, axis: axis).compactMap { layout.zones.firstIndex(of: $0) }.map { String($0 + 1) }
+        return numbers.isEmpty ? nil : "\(symbol) = \(numbers.joined(separator: ", "))"
     }
 
     private func handleView(_ handle: Handle, size: CGSize) -> some View {
@@ -212,17 +289,14 @@ struct LayoutCanvas: View {
             rect = CGRect(x: left, y: ys[handle.divider + 1] - 7, width: right - left, height: 14)
             mark = CGSize(width: min(36, rect.width * 0.4), height: 4)
         }
-        let cursor: NSCursor = handle.vertical ? .resizeLeftRight : .resizeUpDown
 
         return Capsule()
             .fill(Color.primary.opacity(0.45))
             .frame(width: mark.width, height: mark.height)
             .frame(width: rect.width, height: rect.height)
             .contentShape(Rectangle())
+            .modifier(ResizeCursor(vertical: handle.vertical))
             .position(x: rect.midX, y: rect.midY)
-            .onHover { inside in
-                if inside { cursor.push() } else { NSCursor.pop() }
-            }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
                     .onChanged { drag in
@@ -268,6 +342,50 @@ struct LayoutCanvas: View {
     }
 }
 
+/// Shows a resize cursor over the view and nowhere else. The system owns the
+/// cursor here: pushing and popping NSCursor from hover callbacks loses count
+/// when a view is replaced mid-drag, and leaves the resize cursor stuck.
+private struct ResizeCursor: ViewModifier {
+    /// A vertical line, dragged left and right.
+    let vertical: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.pointerStyle(vertical ? .columnResize : .rowResize)
+        } else {
+            content.background(CursorRect(cursor: vertical ? .resizeLeftRight : .resizeUpDown))
+        }
+    }
+}
+
+/// Before macOS 15: an AppKit cursor rectangle the size of the view.
+private struct CursorRect: NSViewRepresentable {
+    let cursor: NSCursor
+
+    func makeNSView(context: Context) -> CursorView { CursorView(cursor: cursor) }
+
+    func updateNSView(_ view: CursorView, context: Context) {
+        view.cursor = cursor
+        view.window?.invalidateCursorRects(for: view)
+    }
+
+    final class CursorView: NSView {
+        var cursor: NSCursor
+
+        init(cursor: NSCursor) {
+            self.cursor = cursor
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: cursor) }
+
+        // Clicks and drags belong to the SwiftUI view above.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 /// A small picture of a layout for the list.
 struct LayoutThumbnail: View {
     let layout: Layout
@@ -294,13 +412,15 @@ final class LayoutEditorWindow {
 
     func show(store: LayoutStore) {
         if window == nil {
-            let frame = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-            let view = LayoutEditorView(store: store, aspect: frame.width / max(frame.height, 1))
-            let created = NSWindow(contentViewController: NSHostingController(rootView: view))
+            // Sizes are shown for the main display; the layout itself is
+            // proportional and applies to every display.
+            let display = NSScreen.main ?? NSScreen.screens[0]
+            let screen = ScreenMetrics(size: display.visibleFrame.size, scale: display.backingScaleFactor)
+            let created = NSWindow(contentViewController: NSHostingController(rootView: LayoutEditorView(store: store, screen: screen)))
             created.title = "Vyuha Layouts"
             created.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             created.isReleasedWhenClosed = false
-            created.setContentSize(NSSize(width: 980, height: 560))
+            created.setContentSize(NSSize(width: 1000, height: 620))
             created.center()
             window = created
         }
