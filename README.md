@@ -8,6 +8,8 @@ the cursor, one in the centre of each cell. Drop the window on a target and it
 resizes to fill that cell. Drop it anywhere else and it moves as usual. Press
 **Esc** while dragging to dismiss the grid for that drag.
 
+The menu-bar icon has **Enabled** and **Launch at Login** switches.
+
 ## Install
 
 ```sh
@@ -35,6 +37,7 @@ Needs the Swift toolchain (Xcode or the Command Line Tools). The scripts call
 Scripts/test.sh             # grid geometry checks
 Scripts/build-app.sh        # writes build/Vyuha.app
 Scripts/install.sh          # builds, replaces /Applications/Vyuha.app, launches
+Scripts/make-icon.sh        # redraws Resources/AppIcon.icns (committed)
 ```
 
 A local build is ad-hoc signed, which macOS treats as a different app from the
