@@ -24,6 +24,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(prompt)
         startWhenTrusted()
+        watchForReplacement()
+    }
+
+    /// An upgrade swaps the bundle under the running app, and Homebrew cannot
+    /// reopen it (its install steps are sandboxed). So the app follows its own
+    /// executable: replaced means start the new copy, gone means quit.
+    private func watchForReplacement() {
+        guard let executable = Bundle.main.executableURL else { return }
+        let launched = Self.identity(of: executable)
+        var pending: FileIdentity?
+        var missing = 0
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            guard let current = Self.identity(of: executable) else {
+                // Mid-upgrade the bundle is briefly absent: only a lasting absence is an uninstall.
+                missing += 1
+                if missing >= 6 { NSApp.terminate(nil) }
+                return
+            }
+            missing = 0
+            guard current != launched else { return }
+            // Seen unchanged twice, so the new copy is fully in place.
+            guard current == pending else {
+                pending = current
+                return
+            }
+            let open = Process()
+            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            open.arguments = ["-n", Bundle.main.bundlePath]
+            try? open.run()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private struct FileIdentity: Equatable {
+        let inode: UInt64
+        let modified: Date
+    }
+
+    private static func identity(of url: URL) -> FileIdentity? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let inode = attributes[.systemFileNumber] as? UInt64,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        return FileIdentity(inode: inode, modified: modified)
     }
 
     private func startWhenTrusted() {

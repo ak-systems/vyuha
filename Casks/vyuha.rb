@@ -2,7 +2,7 @@
 # builds and publishes v<version>. No checksum, because the build happens
 # after this file is merged; the download is HTTPS from this repository.
 cask "vyuha" do
-  version "0.1.0"
+  version "0.1.1"
   sha256 :no_check
 
   url "https://github.com/ak-systems/vyuha/releases/download/v#{version}/Vyuha-#{version}.zip"
@@ -10,16 +10,23 @@ cask "vyuha" do
   desc "Snap dragged windows to a 3x2 grid"
   homepage "https://github.com/ak-systems/vyuha"
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Vyuha.app"
 
   # The app is self-signed, not notarized: without this Gatekeeper refuses to
-  # open it. Reopened here because an upgrade quits the running copy.
-  postflight do
-    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Vyuha.app"]
-    system_command "/usr/bin/open", args: ["#{appdir}/Vyuha.app"]
+  # open it.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Vyuha.app"],
+                          writable_paths: ["Vyuha.app"], writable_base: :appdir
   end
 
-  uninstall quit: "systems.ak.vyuha"
+  # No `uninstall quit:`. It would also run on every upgrade, and nothing here
+  # can reopen the app (install steps are sandboxed). The running app watches
+  # its own bundle instead: it restarts when replaced and quits when removed.
+
+  caveats <<~EOS
+    Open Vyuha once after installing, and allow it under
+    System Settings → Privacy & Security → Accessibility.
+  EOS
 end
