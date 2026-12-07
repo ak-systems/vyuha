@@ -12,12 +12,15 @@ resizes to fill that cell. Drop it anywhere else and it moves as usual. Press
 
 ```sh
 brew tap ak-systems/vyuha https://github.com/ak-systems/vyuha
+brew trust --cask ak-systems/vyuha/vyuha   # Homebrew asks before using a non-official tap
 brew install --cask vyuha
+open -a Vyuha
 ```
 
 Then grant Vyuha access under System Settings → Privacy & Security →
 Accessibility. It needs this to see drags and to move other apps' windows.
-`brew upgrade` updates it, and the grant carries over.
+`brew upgrade` updates it: the running app notices the new copy and restarts
+into it, and the grant carries over.
 
 The app is self-signed, not notarized by Apple; the cask clears the quarantine
 flag so that Gatekeeper opens it. Releases are universal (Apple silicon and
