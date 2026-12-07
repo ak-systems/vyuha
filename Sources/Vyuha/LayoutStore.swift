@@ -7,13 +7,16 @@ final class LayoutStore: ObservableObject {
     @Published private(set) var library: LayoutLibrary
     private let url: URL
     private var pendingSave: DispatchWorkItem?
+    /// False for a store that only lives in memory (for previews).
+    private let persists: Bool
 
-    init() {
+    init(inMemory: Bool = false) {
+        persists = !inMemory
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Vyuha", isDirectory: true)
         url = folder.appendingPathComponent("layouts.json")
 
-        guard let data = try? Data(contentsOf: url) else {
+        guard persists, let data = try? Data(contentsOf: url) else {
             library = .standard
             return
         }
@@ -78,6 +81,7 @@ final class LayoutStore: ObservableObject {
     func save() {
         pendingSave?.cancel()
         pendingSave = nil
+        guard persists else { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try library.encoded().write(to: url, options: .atomic)

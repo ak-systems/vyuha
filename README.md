@@ -21,6 +21,13 @@ Layouts…** opens a window to arrange them:
   narrower middle. **Mirror top and bottom** does the same for rows.
 - Drag from one zone to another to merge them into one, for a zone that spans
   several columns or rows. Double-click a merged zone to split it.
+- Click a zone to constrain it: under the drawing, set its **Width** or
+  **Height** to *Same as* another zone. The two then resize together, and a
+  line that would break the constraint does not move. Zones that cannot
+  match (one inside the other, or contradicting another constraint) are not
+  offered.
+- Each zone shows its share of the screen and its size in pixels on the main
+  display.
 - Add, duplicate, rename and delete layouts in the list on the left.
 
 It starts with three: a 3 × 2 grid, *Wide Centre* (a half-width middle at full
