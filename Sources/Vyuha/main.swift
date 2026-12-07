@@ -86,8 +86,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.enabled.toggle()
     }
 
+    /// A layout to use on a display.
+    private final class Choice: NSObject {
+        let layout: UUID
+        let display: String
+
+        init(layout: UUID, display: String) {
+            self.layout = layout
+            self.display = display
+        }
+    }
+
     @objc private func chooseLayout(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? UUID { store.activate(id) }
+        if let choice = sender.representedObject as? Choice { store.assign(choice.layout, toDisplay: choice.display) }
+    }
+
+    /// The saved layouts, with a tick on the one the display uses.
+    private func addLayouts(for display: Display, to menu: NSMenu) {
+        let current = store.layout(forDisplay: display.id).id
+        for layout in store.library.layouts {
+            let item = menu.addItem(withTitle: layout.name, action: #selector(chooseLayout(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = layout.id == current ? .on : .off
+            item.representedObject = Choice(layout: layout.id, display: display.id)
+        }
     }
 
     @objc private func editLayouts() {
@@ -121,8 +143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuDelegate {
-    /// Built each time the menu opens: the layouts change in the editor, and
-    /// the login item can be switched off in System Settings.
+    /// Built each time the menu opens: the layouts change in the editor,
+    /// displays come and go, and the login item can be switched off in System
+    /// Settings.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
@@ -137,8 +160,17 @@ extension AppDelegate: NSMenuDelegate {
             _ = add("Grant Accessibility Access…", #selector(openAccessibilitySettings))
             menu.addItem(.separator())
         }
-        for layout in store.library.layouts {
-            add(layout.name, #selector(chooseLayout(_:)), on: layout.id == store.library.activeID).representedObject = layout.id
+        let displays = Display.all()
+        if displays.count == 1 {
+            addLayouts(for: displays[0], to: menu)
+        } else {
+            // Each display has its own layout: one submenu apiece.
+            for display in displays {
+                let item = menu.addItem(withTitle: "\(display.name): \(store.layout(forDisplay: display.id).name)",
+                                        action: nil, keyEquivalent: "")
+                item.submenu = NSMenu()
+                addLayouts(for: display, to: item.submenu!)
+            }
         }
         _ = add("Edit Layouts…", #selector(editLayouts))
         menu.addItem(.separator())

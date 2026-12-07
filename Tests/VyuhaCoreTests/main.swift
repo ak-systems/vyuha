@@ -109,9 +109,9 @@ do {
     check(close(l.columns, [0.3, 0.4, 0.3]), "mirrored: dragging the right divider moves the left: \(l.columns)")
 
     l.moveColumnDivider(0, to: 0.49)
-    check(close(l.columns, [0.46, 0.08, 0.46]), "the middle keeps the minimum width: \(l.columns)")
+    check(close(l.columns, [0.475, 0.05, 0.475]), "the middle keeps the minimum width: \(l.columns)")
     l.moveColumnDivider(0, to: 0.0)
-    check(close(l.columns, [0.08, 0.84, 0.08]), "the sides keep the minimum width: \(l.columns)")
+    check(close(l.columns, [0.05, 0.9, 0.05]), "the sides keep the minimum width: \(l.columns)")
 
     l.setMirrorRows(true)
     let rows = l.rows
@@ -126,9 +126,9 @@ do {
     four.moveColumnDivider(0, to: 0.1)
     check(close(four.columns, [0.1, 0.4, 0.4, 0.1]), "four columns mirrored: \(four.columns)")
     four.moveColumnDivider(0, to: 0.9)
-    check(close(four.columns, [0.42, 0.08, 0.08, 0.42]), "the outer divider stops before the centre: \(four.columns)")
+    check(close(four.columns, [0.45, 0.05, 0.05, 0.45]), "the outer divider stops before the centre: \(four.columns)")
     four.moveColumnDivider(7, to: 0.5)
-    check(close(four.columns, [0.42, 0.08, 0.08, 0.42]), "a divider that does not exist is ignored")
+    check(close(four.columns, [0.45, 0.05, 0.05, 0.45]), "a divider that does not exist is ignored")
     check(four.isValid, "still valid")
 
     four.equalise()
@@ -153,7 +153,7 @@ do {
     l.merge(from: (0, 0), to: (1, 1))
     check(l == before, "merging a zone with itself changes nothing")
 
-    l.split(l.zones[0])
+    l.splitIntoCells(l.zones[0])
     check(l.zones.count == 6 && l.isValid, "split restores the cells: \(l.zones)")
     check(l.zones.map(\.column) == [0, 1, 2, 0, 1, 2], "zones stay in reading order")
 
@@ -200,12 +200,12 @@ do {
     l.moveColumnDivider(1, to: 0.7)
     check(close(l.columns, [0.3, 0.4, 0.3]), "and the left follows the right: \(l.columns)")
     l.moveColumnDivider(0, to: 0.6)
-    check(close(l.columns, [0.46, 0.08, 0.46]), "stopping at the minimum: \(l.columns)")
+    check(close(l.columns, [0.475, 0.05, 0.475]), "stopping at the minimum: \(l.columns)")
 
     check(l.setSameSize(left, as: nil, axis: .width), "freed")
     check(l.constraints.isEmpty, "no constraints left")
     l.moveColumnDivider(0, to: 0.2)
-    check(abs(l.columns[2] - 0.46) < 1e-9, "the right side no longer follows: \(l.columns)")
+    check(abs(l.columns[2] - 0.475) < 1e-9, "the right side no longer follows: \(l.columns)")
 }
 
 do {
@@ -234,7 +234,7 @@ do {
     check(!l.candidates(for: single, axis: .width).contains(below), "a zone on the same tracks is not offered")
 
     // Splitting the merged zone removes the constraint with it.
-    l.split(double)
+    l.splitIntoCells(double)
     check(l.constraints.isEmpty && l.isValid, "a constraint goes when its zone does: \(l.constraints)")
 }
 
@@ -341,6 +341,102 @@ do {
     check(orphan.active == library.layouts[0], "an unknown active id falls back to the first layout")
     let repaired = try! LayoutLibrary(data: orphan.encoded())
     check(repaired.activeID == library.layouts[0].id, "and is repaired on load")
+}
+
+// MARK: Splitting one zone
+
+do {
+    // A one-track zone gets a new boundary; its neighbours span both halves.
+    var l = Layout(name: "s", columns: 3, rows: 2)
+    let corner = l.zones.first { $0.column == 0 && $0.row == 0 }!
+    check(l.split(corner, .leftAndRight), "a cell splits left and right")
+    check(close(l.columns, [1.0 / 6, 1.0 / 6, 1.0 / 3, 1.0 / 3]), "the track is halved: \(l.columns)")
+    check(l.zones.count == 7 && l.isValid, "one more zone, still a tiling")
+    check(l.zones.contains(Zone(column: 0, row: 1, columnSpan: 2, rowSpan: 1)), "the zone below spans both halves")
+    check(l.zones.contains(Zone(column: 2, row: 0, columnSpan: 1, rowSpan: 1)), "later zones move along")
+
+    let below = l.zones.first { $0.row == 1 && $0.column == 0 }!
+    check(l.split(below, .leftAndRight), "a two-track zone splits")
+    check(l.columns.count == 4 && l.zones.count == 8 && l.isValid, "along the boundary already there")
+
+    check(l.split(l.zones.first { $0.column == 3 && $0.row == 0 }!, .topAndBottom), "top and bottom")
+    check(l.rows.count == 3 && close(l.rows, [0.25, 0.25, 0.5]) && l.isValid, "rows halve too: \(l.rows)")
+}
+
+do {
+    // Splitting one side of a mirrored layout lets go of the mirror.
+    var l = Layout.presets[1]
+    let before = l.columns
+    check(l.split(l.zones.first { $0.column == 0 && $0.row == 0 }!, .leftAndRight), "split one side")
+    check(!l.mirrorColumns && l.mirrorRows, "the column mirror is dropped, the row one kept")
+    check(close(l.columns, [before[0] / 2, before[0] / 2, before[1], before[2]]), "nothing else moves: \(l.columns)")
+
+    var m = Layout.presets[1]
+    let centre = m.zones.first { $0.rowSpan == 2 }!
+    check(m.split(centre, .topAndBottom), "the full-height centre splits")
+    check(m.rows.count == 2 && m.zones.count == 6 && m.mirrorRows && m.isValid, "into the two rows")
+}
+
+do {
+    var full = Layout(name: "f", columns: Layout.maxColumns, rows: 1)
+    let copy = full
+    check(!full.canSplit(full.zones[0], .leftAndRight), "no room for another column")
+    check(!full.split(full.zones[0], .leftAndRight) && full == copy, "a refused split changes nothing")
+    check(full.canSplit(full.zones[0], .topAndBottom), "but rows are free")
+
+    var thin = Layout(name: "t", columns: [0.08, 0.92], rows: [1])
+    check(!thin.split(thin.zones[0], .leftAndRight), "halves below the minimum are refused")
+}
+
+// MARK: Suggestions and displays
+
+do {
+    let shapes: [(Double, Double)] = [(3072, 1280), (5120, 1440), (1512, 982), (2560, 1440), (1440, 2560)]
+    for (w, h) in shapes {
+        let found = Layout.recommended(width: w, height: h)
+        check(!found.isEmpty && found.allSatisfy(\.isValid), "suggestions for \(w) × \(h) are valid")
+        check(Set(found.map(\.name)).count == found.count, "and distinctly named")
+    }
+    check(Layout.recommended(width: 3072, height: 1280)[0].name == "Wide Centre", "an ultrawide leads with a wide centre")
+    check(Layout.recommended(width: 5120, height: 1440)[0].columns.count == 4, "a super-ultrawide with four columns")
+    check(Layout.recommended(width: 1512, height: 982)[0].name == "Halves", "a laptop with halves")
+    check(Layout.recommended(width: 1440, height: 2560).allSatisfy { $0.columns.count == 1 }, "portrait gets rows")
+
+    var renamed = Layout(name: "Mine", columns: 3, rows: 2)
+    check(renamed.sameArrangement(as: Layout.presets[0]), "the same grid under another name")
+    renamed.moveColumnDivider(0, to: 0.4)
+    check(!renamed.sameArrangement(as: Layout.presets[0]), "but not once a divider moves")
+}
+
+do {
+    var library = LayoutLibrary.standard
+    let (a, b, c) = (library.layouts[0], library.layouts[1], library.layouts[2])
+    check(library.layout(forDisplay: "x") == a, "an unassigned display uses the default")
+    library.assign(b.id, toDisplay: "x")
+    library.assign(c.id, toDisplay: "y")
+    check(library.layout(forDisplay: "x") == b && library.layout(forDisplay: "y") == c, "each display keeps its own")
+    check(library.layout(forDisplay: "new") == c, "a new display gets the latest choice")
+    library.assign(UUID(), toDisplay: "x")
+    check(library.layout(forDisplay: "x") == b, "an unknown layout is not assigned")
+
+    let loaded = try! LayoutLibrary(data: library.encoded())
+    check(loaded == library, "assignments survive a round trip")
+
+    check(library.remove(b.id) == c.id, "removing returns the next layout")
+    check(library.assignments["x"] == nil && library.layout(forDisplay: "x") == c, "its display falls back")
+    library.remove(a.id)
+    check(library.remove(c.id) == nil && library.layouts.count == 1, "the last layout stays")
+
+    // A file from before displays had their own layouts.
+    var old = try! JSONSerialization.jsonObject(with: LayoutLibrary.standard.encoded()) as! [String: Any]
+    old["assignments"] = nil
+    let upgraded = try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: old))
+    check(upgraded?.assignments.isEmpty == true && upgraded?.layouts.count == 3, "an older file still loads")
+
+    var stale = try! JSONSerialization.jsonObject(with: LayoutLibrary.standard.encoded()) as! [String: Any]
+    stale["assignments"] = ["x": UUID().uuidString]
+    check((try? LayoutLibrary(data: JSONSerialization.data(withJSONObject: stale)))?.assignments.isEmpty == true,
+          "an assignment to a missing layout is dropped on load")
 }
 
 // MARK: Coordinate flip

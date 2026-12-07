@@ -26,10 +26,24 @@ public struct Zone: Codable, Equatable, Hashable {
     public func span(_ axis: Axis) -> Span {
         axis == .width ? Span(start: column, length: columnSpan) : Span(start: row, length: rowSpan)
     }
+
+    /// The zone moved to other tracks along one axis.
+    func with(_ span: Span, _ axis: Axis) -> Zone {
+        axis == .width
+            ? Zone(column: span.start, row: row, columnSpan: span.length, rowSpan: rowSpan)
+            : Zone(column: column, row: span.start, columnSpan: columnSpan, rowSpan: span.length)
+    }
 }
 
 public enum Axis: String, Codable, Hashable {
     case width, height
+}
+
+/// Which two halves a zone is split into.
+public enum SplitDirection {
+    case leftAndRight, topAndBottom
+
+    var axis: Axis { self == .leftAndRight ? .width : .height }
 }
 
 /// A run of adjacent columns or rows.
@@ -37,6 +51,11 @@ public struct Span: Codable, Equatable, Hashable {
     public var start: Int
     public var length: Int
     public var end: Int { start + length }
+
+    public init(start: Int, length: Int) {
+        self.start = start
+        self.length = length
+    }
 }
 
 /// "These tracks together are as wide (or tall) as those." Set from a zone
@@ -51,10 +70,10 @@ public struct SizeConstraint: Codable, Equatable, Hashable {
 /// and zones that each cover one cell or a rectangle of merged cells.
 /// Rows are numbered from the top.
 public struct Layout: Codable, Equatable, Identifiable {
-    public static let maxColumns = 6
-    public static let maxRows = 4
+    public static let maxColumns = 8
+    public static let maxRows = 6
     /// The smallest a track may become, as a fraction of the screen.
-    public static let minTrack = 0.08
+    public static let minTrack = 0.05
     /// The drop target is the centre of each zone: this fraction of its width
     /// and height. Dropping outside every target moves the window normally.
     public static let padFraction: CGFloat = 0.5
@@ -218,8 +237,67 @@ public struct Layout: Codable, Equatable, Identifiable {
         pruneConstraints()
     }
 
+    public func canSplit(_ zone: Zone, _ direction: SplitDirection) -> Bool {
+        var trial = self
+        return trial.split(zone, direction)
+    }
+
+    /// Splits one zone in two, leaving every other zone as it is. A zone
+    /// already made of several tracks divides along the track boundary
+    /// nearest its middle. A zone one track wide gets a new boundary through
+    /// its middle: the track becomes two halves, and the other zones on it
+    /// now span both. Returns false, changing nothing, when there is no room:
+    /// the track limit is reached or a half would be below the minimum.
+    @discardableResult
+    public mutating func split(_ zone: Zone, _ direction: SplitDirection) -> Bool {
+        guard let index = zones.firstIndex(of: zone) else { return false }
+        let axis = direction.axis
+        let span = zone.span(axis)
+
+        if span.length >= 2 {
+            let edges = axis == .width ? columnEdges : rowEdges
+            let middle = (edges[span.start] + edges[span.end]) / 2
+            let cut = (1..<span.length).min { abs(edges[span.start + $0] - middle) < abs(edges[span.start + $1] - middle) }!
+            zones.remove(at: index)
+            zones.append(zone.with(Span(start: span.start, length: cut), axis))
+            zones.append(zone.with(Span(start: span.start + cut, length: span.length - cut), axis))
+        } else {
+            var sizes = tracks(axis)
+            let track = span.start
+            guard sizes.count < (axis == .width ? Self.maxColumns : Self.maxRows),
+                  sizes[track] / 2 >= Self.minTrack - 1e-9 else { return false }
+            sizes[track] /= 2
+            sizes.insert(sizes[track], at: track)
+
+            // Everything after the new boundary moves along by one track, and
+            // whatever lay across the old track now covers both halves.
+            func widened(_ s: Span) -> Span {
+                if s.start > track { return Span(start: s.start + 1, length: s.length) }
+                return s.end > track ? Span(start: s.start, length: s.length + 1) : s
+            }
+            zones.remove(at: index)
+            zones = zones.map { $0.with(widened($0.span(axis)), axis) }
+            zones.append(zone.with(Span(start: track, length: 1), axis))
+            zones.append(zone.with(Span(start: track + 1, length: 1), axis))
+            constraints = constraints.map { constraint in
+                guard constraint.axis == axis else { return constraint }
+                return SizeConstraint(axis: axis, a: widened(constraint.a), b: widened(constraint.b))
+            }
+            setTracks(sizes, axis)
+            // A split on one side only is no longer a mirror image. Leave the
+            // tracks where the split put them and let go of the switch,
+            // rather than drag the other boundaries to restore the symmetry.
+            if !satisfiesEquations(axis) {
+                if axis == .width { mirrorColumns = false } else { mirrorRows = false }
+            }
+        }
+        zones = Self.sorted(zones)
+        pruneConstraints()
+        return true
+    }
+
     /// Splits a merged zone back into its cells.
-    public mutating func split(_ zone: Zone) {
+    public mutating func splitIntoCells(_ zone: Zone) {
         guard let index = zones.firstIndex(of: zone) else { return }
         zones.remove(at: index)
         for row in zone.rows {
@@ -352,6 +430,11 @@ public struct Layout: Codable, Equatable, Identifiable {
         guard let moved = Equation.nearest(to: interior, satisfying: equations(axis)) else { return nil }
         let result = Self.widths(interior: moved)
         return result.allSatisfy { $0 >= Self.minTrack - 1e-9 } ? result : nil
+    }
+
+    private func satisfiesEquations(_ axis: Axis) -> Bool {
+        guard let solved = solved(axis) else { return false }
+        return zip(solved, tracks(axis)).allSatisfy { abs($0 - $1) < 1e-9 }
     }
 
     /// Brings one axis back in line after a change. If the constraints can no
@@ -533,24 +616,78 @@ struct Equation {
 public extension Layout {
     /// The layouts a new installation starts with.
     static var presets: [Layout] {
+        [grid(3, 2), wideCentre, grid(2, 1, name: "Halves")]
+    }
+
+    private static func grid(_ columns: Int, _ rows: Int, name: String? = nil) -> Layout {
+        Layout(name: name ?? "Grid \(columns) × \(rows)", columns: columns, rows: rows)
+    }
+
+    /// A half-width middle at full height between two stacked quarters.
+    private static var wideCentre: Layout {
         var wide = Layout(name: "Wide Centre", columns: [1, 2, 1], rows: [1, 1], mirrorColumns: true, mirrorRows: true)
         wide.merge(from: (1, 0), to: (1, 1))
-        return [
-            Layout(name: "Grid 3 × 2", columns: 3, rows: 2),
-            wide,
-            Layout(name: "Halves", columns: 2, rows: 1),
-        ]
+        return wide
+    }
+
+    /// Layouts that suit a screen of this size in points, best first. What
+    /// suits it is mostly its shape: an ultrawide has room for three or four
+    /// columns that would be slivers on a laptop, and a portrait screen wants
+    /// rows.
+    static func recommended(width: Double, height: Double) -> [Layout] {
+        let aspect = width / max(height, 1)
+        if aspect < 1 {
+            return [grid(1, 2, name: "Two Rows"), grid(1, 3, name: "Three Rows"),
+                    Layout(name: "Tall Top", columns: [1], rows: [2, 1])]
+        }
+        if aspect >= 3 {
+            return [grid(4, 1, name: "Four Columns"), grid(4, 2), wideCentre,
+                    grid(5, 1, name: "Five Columns"), grid(3, 1, name: "Thirds")]
+        }
+        if aspect >= 1.9 {
+            return [wideCentre, grid(3, 2), grid(3, 1, name: "Thirds"),
+                    grid(4, 1, name: "Four Columns"), grid(4, 2)]
+        }
+        let wideLeft = Layout(name: "Wide Left", columns: [2, 1], rows: [1])
+        if width < 1800 {
+            return [grid(2, 1, name: "Halves"), wideLeft, grid(2, 2, name: "Quarters")]
+        }
+        return [grid(2, 1, name: "Halves"), grid(3, 1, name: "Thirds"), grid(2, 2, name: "Quarters"),
+                wideLeft, grid(3, 2)]
+    }
+
+    /// True when the two divide the screen the same way, whatever they are
+    /// called.
+    func sameArrangement(as other: Layout) -> Bool {
+        zones == other.zones && constraints == other.constraints
+            && mirrorColumns == other.mirrorColumns && mirrorRows == other.mirrorRows
+            && columns.count == other.columns.count && rows.count == other.rows.count
+            && zip(columns, other.columns).allSatisfy { abs($0 - $1) < 1e-6 }
+            && zip(rows, other.rows).allSatisfy { abs($0 - $1) < 1e-6 }
     }
 }
 
-/// Every saved layout, and which one is in use.
+/// Every saved layout, and which one each display uses.
 public struct LayoutLibrary: Codable, Equatable {
     public var layouts: [Layout]
+    /// The layout for a display that has none of its own: the one chosen
+    /// most recently.
     public var activeID: UUID
+    /// Display key (see the app's `Display`) to the layout it uses.
+    public private(set) var assignments: [String: UUID]
 
     public init(layouts: [Layout], activeID: UUID) {
         self.layouts = layouts
         self.activeID = activeID
+        self.assignments = [:]
+    }
+
+    /// Files written before displays had their own layouts have no such key.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        layouts = try container.decode([Layout].self, forKey: .layouts)
+        activeID = try container.decode(UUID.self, forKey: .activeID)
+        assignments = try container.decodeIfPresent([String: UUID].self, forKey: .assignments) ?? [:]
     }
 
     public static var standard: LayoutLibrary {
@@ -562,6 +699,29 @@ public struct LayoutLibrary: Codable, Equatable {
         layouts.first { $0.id == activeID } ?? layouts[0]
     }
 
+    public func layout(forDisplay key: String) -> Layout {
+        layouts.first { $0.id == assignments[key] } ?? active
+    }
+
+    public mutating func assign(_ id: UUID, toDisplay key: String) {
+        guard layouts.contains(where: { $0.id == id }) else { return }
+        assignments[key] = id
+        activeID = id
+    }
+
+    /// Removes a layout; displays that used it fall back to the default. The
+    /// last layout cannot be removed. Returns the layout now in its place in
+    /// the list.
+    @discardableResult
+    public mutating func remove(_ id: UUID) -> UUID? {
+        guard layouts.count > 1, let index = layouts.firstIndex(where: { $0.id == id }) else { return nil }
+        layouts.remove(at: index)
+        let next = layouts[min(index, layouts.count - 1)].id
+        assignments = assignments.filter { $0.value != id }
+        if activeID == id { activeID = next }
+        return next
+    }
+
     public struct Invalid: Error {}
 
     /// Rejects a file with no layouts or with one whose zones do not tile its
@@ -571,7 +731,9 @@ public struct LayoutLibrary: Codable, Equatable {
         guard !decoded.layouts.isEmpty, decoded.layouts.allSatisfy(\.isValid),
               Set(decoded.layouts.map(\.id)).count == decoded.layouts.count else { throw Invalid() }
         self = decoded
-        if !layouts.contains(where: { $0.id == activeID }) { activeID = layouts[0].id }
+        let known = Set(layouts.map(\.id))
+        if !known.contains(activeID) { activeID = layouts[0].id }
+        assignments = assignments.filter { known.contains($0.value) }
     }
 
     public func encoded() throws -> Data {

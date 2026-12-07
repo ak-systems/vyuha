@@ -17,54 +17,123 @@ struct ScreenMetrics {
     var aspect: CGFloat { size.width / max(size.height, 1) }
 }
 
-/// The Layouts window: the saved layouts on the left, and on the right the
-/// selected one's settings above a scale drawing of the screen to arrange.
+/// The Layouts window. Along the top, the display being arranged; on the
+/// left the saved layouts and suggestions for that display; on the right the
+/// selected layout's settings above a scale drawing of the display.
 struct LayoutEditorView: View {
     @ObservedObject var store: LayoutStore
-    let screen: ScreenMetrics
+    @State private var displays: [Display]
+    @State private var displayKey: String
     @State private var selection: UUID?
     /// The zone whose constraints are shown under the drawing.
     @State private var zone: Zone?
+    private let initialMenu: LayoutCanvas.Menu?
 
-    init(store: LayoutStore, screen: ScreenMetrics, initialSelection: UUID? = nil, initialZone: Zone? = nil) {
+    init(store: LayoutStore, displays: [Display], initialDisplay: String? = nil, initialSelection: UUID? = nil,
+         initialZone: Zone? = nil, initialMenu: LayoutCanvas.Menu? = nil) {
         self.store = store
-        self.screen = screen
-        _selection = State(initialValue: initialSelection ?? store.library.activeID)
+        let key = initialDisplay ?? displays.first?.id ?? ""
+        _displays = State(initialValue: displays)
+        _displayKey = State(initialValue: key)
+        _selection = State(initialValue: initialSelection ?? store.layout(forDisplay: key).id)
         _zone = State(initialValue: initialZone)
+        self.initialMenu = initialMenu
     }
 
     private var selected: Layout? {
         store.library.layouts.first { $0.id == selection }
     }
 
+    /// The display being arranged.
+    private var display: Display {
+        displays.first { $0.id == displayKey } ?? displays.first
+            ?? Display(id: "", name: "Display", frame: CGSize(width: 1920, height: 1080),
+                       usable: CGSize(width: 1920, height: 1055), scale: 1)
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 200)
+        VStack(spacing: 0) {
+            displayBar
             Divider()
-            if let layout = selected {
-                detail(layout)
-            } else {
-                Text("Select a layout").foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                sidebar.frame(width: 220)
+                Divider()
+                if let layout = selected {
+                    detail(layout)
+                } else {
+                    Text("Select a layout").foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
-        .frame(minWidth: 860, minHeight: 520)
+        .frame(minWidth: 880, minHeight: 580)
         .onChange(of: selection) { _ in zone = nil }
+        .onChange(of: displayKey) { key in selection = store.layout(forDisplay: key).id }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            displays = Display.all()
+            if !displays.contains(where: { $0.id == displayKey }) { displayKey = displays.first?.id ?? "" }
+        }
+    }
+
+    /// Which display is being arranged, and what it uses now.
+    private var displayBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "display").foregroundColor(.secondary)
+            if displays.count > 1 {
+                Picker("Display", selection: $displayKey) {
+                    ForEach(displays) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            } else {
+                Text(display.name).fontWeight(.medium)
+            }
+            Text(display.resolution).foregroundColor(.secondary)
+            Spacer()
+            Text("Uses \(store.layout(forDisplay: display.id).name)").foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func users(of layout: Layout) -> [Display] {
+        displays.filter { store.layout(forDisplay: $0.id).id == layout.id }
+    }
+
+    /// Layouts that suit this display's shape and are not saved already.
+    private var suggestions: [Layout] {
+        Layout.recommended(width: Double(display.frame.width), height: Double(display.frame.height)).filter { suggestion in
+            !store.library.layouts.contains { $0.sameArrangement(as: suggestion) }
+        }
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
             List(selection: $selection) {
-                ForEach(store.library.layouts) { layout in
-                    HStack(spacing: 8) {
-                        LayoutThumbnail(layout: layout).frame(width: 34, height: 20)
-                        Text(layout.name).lineLimit(1)
-                        Spacer()
-                        if layout.id == store.library.activeID {
-                            Image(systemName: "checkmark").foregroundColor(.accentColor)
-                                .help("In use")
+                Section("Layouts") {
+                    ForEach(store.library.layouts) { layout in
+                        HStack(spacing: 8) {
+                            LayoutThumbnail(layout: layout).frame(width: 34, height: 20)
+                            Text(layout.name).lineLimit(1)
+                            Spacer()
+                            useMark(layout)
+                        }
+                        .tag(layout.id as UUID?)
+                    }
+                }
+                if !suggestions.isEmpty {
+                    Section("Suggested for this display") {
+                        ForEach(suggestions, id: \.name) { suggestion in
+                            HStack(spacing: 8) {
+                                LayoutThumbnail(layout: suggestion).frame(width: 34, height: 20)
+                                Text(suggestion.name).lineLimit(1).foregroundColor(.secondary)
+                                Spacer()
+                                Button { selection = store.add(suggestion) } label: { Image(systemName: "plus.circle") }
+                                    .buttonStyle(.borderless)
+                                    .help("Add to my layouts")
+                            }
                         }
                     }
-                    .tag(layout.id as UUID?)
                 }
             }
             Divider()
@@ -84,6 +153,19 @@ struct LayoutEditorView: View {
         }
     }
 
+    /// A tick on the layout this display uses; a fainter mark on one that
+    /// only other displays use.
+    @ViewBuilder
+    private func useMark(_ layout: Layout) -> some View {
+        let users = users(of: layout)
+        if users.contains(where: { $0.id == display.id }) {
+            Image(systemName: "checkmark").foregroundColor(.accentColor).help("In use on \(display.name)")
+        } else if !users.isEmpty {
+            Image(systemName: "display").foregroundColor(.secondary)
+                .help("In use on \(users.map(\.name).joined(separator: ", "))")
+        }
+    }
+
     private func detail(_ layout: Layout) -> some View {
         let id = layout.id
         func edit(_ change: (inout Layout) -> Void) { store.update(id, change) }
@@ -94,10 +176,10 @@ struct LayoutEditorView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 260)
                 Spacer()
-                if layout.id == store.library.activeID {
-                    Label("In use", systemImage: "checkmark.circle.fill").foregroundColor(.secondary)
+                if store.layout(forDisplay: display.id).id == id {
+                    Label("In use on \(display.name)", systemImage: "checkmark.circle.fill").foregroundColor(.secondary)
                 } else {
-                    Button("Use This Layout") { store.activate(id) }
+                    Button("Use on \(display.name)") { store.assign(id, toDisplay: display.id) }
                 }
             }
 
@@ -122,13 +204,14 @@ struct LayoutEditorView: View {
                 Spacer()
             }
 
-            LayoutCanvas(layout: layout, screen: screen, selected: $zone, edit: { store.update(id, $0) })
-                .aspectRatio(screen.aspect, contentMode: .fit)
+            LayoutCanvas(layout: layout, screen: display.metrics, selected: $zone, edit: { store.update(id, $0) },
+                         initialMenu: initialMenu)
+                .aspectRatio(display.metrics.aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             constraintBar(layout)
 
-            Text("Drag a line to resize. Drag from one zone to another to merge them. Double-click a merged zone to split it.")
+            Text("Drag a line to resize. Drag from one zone to another to merge them. Right-click a zone to split it.")
                 .font(.callout)
                 .foregroundColor(.secondary)
         }
@@ -183,6 +266,31 @@ struct LayoutCanvas: View {
     let edit: ((inout Layout) -> Void) -> Void
     /// While dragging across zones: the layout as it would be after the merge.
     @State private var merged: Layout?
+    /// The split menu, while it is open.
+    @State private var menu: Menu?
+
+    /// The menu a right-click opens on a zone.
+    struct Menu: Equatable {
+        var zone: Zone
+        /// Where it was clicked, in the drawing.
+        var point: CGPoint
+        /// The row under the pointer, whose result is drawn in place.
+        var hovered: Action?
+    }
+
+    enum Action: Hashable {
+        case split(SplitDirection)
+        case cells
+    }
+
+    init(layout: Layout, screen: ScreenMetrics, selected: Binding<Zone?>, edit: @escaping ((inout Layout) -> Void) -> Void,
+         initialMenu: Menu? = nil) {
+        self.layout = layout
+        self.screen = screen
+        _selected = selected
+        self.edit = edit
+        _menu = State(initialValue: initialMenu)
+    }
 
     private static let space = "canvas"
     private let gap: CGFloat = 6
@@ -205,28 +313,126 @@ struct LayoutCanvas: View {
                     zoneView(index: index, zone: zone, size: size)
                 }
 
-                if let merged, let zone = merged.zones.first(where: { !layout.zones.contains($0) }) {
-                    let rect = scaled(merged.unitRect(of: zone), size).insetBy(dx: gap / 2, dy: gap / 2)
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.18)))
-                        .frame(width: rect.width, height: rect.height)
-                        .position(x: rect.midX, y: rect.midY)
-                        .allowsHitTesting(false)
-                }
-
                 ForEach(handles, id: \.self) { handle in
                     handleView(handle, size: size)
                 }
+
+                if menu != nil {
+                    // A click anywhere else puts the menu away.
+                    Color.clear.contentShape(Rectangle()).onTapGesture { self.menu = nil }
+                }
+
+                ForEach(changes, id: \.self) { unit in
+                    previewView(scaled(unit.rect, size).insetBy(dx: gap / 2, dy: gap / 2))
+                }
+
+                if let menu {
+                    menuCard(menu, size: size)
+                }
             }
             .coordinateSpace(name: Self.space)
+            .background(RightClick { point in
+                guard let index = layout.zoneIndex(column: cell(at: point, size).column, row: cell(at: point, size).row) else { return }
+                menu = Menu(zone: layout.zones[index], point: point, hovered: nil)
+            })
+            .onChange(of: layout) { _ in menu = nil }
+        }
+    }
+
+    /// A zone as it would be after the merge being dragged or the menu row
+    /// under the pointer.
+    private func previewView(_ rect: CGRect) -> some View {
+        RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.28)))
+            .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+            .position(x: rect.midX, y: rect.midY)
+            .allowsHitTesting(false)
+    }
+
+    private struct UnitRect: Hashable {
+        let x, y, width, height: Double
+
+        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    }
+
+    /// The zones of the previewed layout that are not there now.
+    private var changes: [UnitRect] {
+        let hovered: Layout? = menu.flatMap { menu in menu.hovered.flatMap { result(of: $0, on: menu.zone) } }
+        guard let preview = merged ?? hovered else { return [] }
+        let existing = layout.zones.map { layout.unitRect(of: $0) }
+        return preview.zones.map { preview.unitRect(of: $0) }
+            .filter { rect in !existing.contains { abs($0.minX - rect.minX) + abs($0.minY - rect.minY) + abs($0.maxX - rect.maxX) + abs($0.maxY - rect.maxY) < 1e-6 } }
+            .map { UnitRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
+    }
+
+    /// The layout after a menu action, or nil when there is no room for it.
+    private func result(of action: Action, on zone: Zone) -> Layout? {
+        var copy = layout
+        switch action {
+        case .split(let direction): guard copy.split(zone, direction) else { return nil }
+        case .cells: copy.splitIntoCells(zone)
+        }
+        return copy == layout ? nil : copy
+    }
+
+    private func menuCard(_ menu: Menu, size: CGSize) -> some View {
+        let isMerged = menu.zone.columnSpan * menu.zone.rowSpan > 1
+        let width: CGFloat = 230
+        let height: CGFloat = isMerged ? 104 : 72
+        let x = max(0, min(menu.point.x + 6, size.width - width))
+        let y = max(0, min(menu.point.y + 6, size.height - height))
+        return VStack(spacing: 2) {
+            menuRow(.split(.leftAndRight), "rectangle.split.2x1", "Split Left and Right", menu)
+            menuRow(.split(.topAndBottom), "rectangle.split.1x2", "Split Top and Bottom", menu)
+            if isMerged { menuRow(.cells, "square.grid.2x2", "Split Into Cells", menu) }
+        }
+        .padding(5)
+        .frame(width: width)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .offset(x: x, y: y)
+    }
+
+    private func menuRow(_ action: Action, _ symbol: String, _ title: String, _ menu: Menu) -> some View {
+        let possible = result(of: action, on: menu.zone) != nil
+        let hot = possible && menu.hovered == action
+        return HStack(spacing: 8) {
+            Image(systemName: symbol).frame(width: 20)
+            Text(title)
+            Spacer()
+            if !possible { Text("No room").font(.caption) }
+        }
+        .foregroundColor(hot ? .white : possible ? .primary : .secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 5).fill(hot ? Color.accentColor : Color.clear))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside {
+                self.menu?.hovered = action
+            } else if self.menu?.hovered == action {
+                self.menu?.hovered = nil
+            }
+        }
+        .onTapGesture {
+            guard possible else { return }
+            let zone = menu.zone
+            self.menu = nil
+            edit { layout in
+                switch action {
+                case .split(let direction): layout.split(zone, direction)
+                case .cells: layout.splitIntoCells(zone)
+                }
+            }
         }
     }
 
     private func zoneView(index: Int, zone: Zone, size: CGSize) -> some View {
         let unit = layout.unitRect(of: zone)
         let rect = scaled(unit, size).insetBy(dx: gap / 2, dy: gap / 2)
-        let isSelected = selected == zone
+        let isSelected = selected == zone || menu?.zone == zone
         return RoundedRectangle(cornerRadius: 8)
             .fill(Color.accentColor.opacity(isSelected ? 0.4 : 0.22))
             .overlay(RoundedRectangle(cornerRadius: 8)
@@ -235,8 +441,8 @@ struct LayoutCanvas: View {
             .frame(width: max(rect.width, 1), height: max(rect.height, 1))
             .contentShape(Rectangle())
             .position(x: rect.midX, y: rect.midY)
-            .onTapGesture(count: 2) { edit { $0.split(zone) } }
-            .onTapGesture { selected = isSelected ? nil : zone }
+            .onTapGesture(count: 2) { edit { $0.splitIntoCells(zone) } }
+            .onTapGesture { selected = selected == zone ? nil : zone }
             .gesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
                     .onChanged { drag in
@@ -386,6 +592,47 @@ private struct CursorRect: NSViewRepresentable {
     }
 }
 
+/// Reports right-clicks and control-clicks on the view behind it, with the
+/// point clicked measured from the top left. It watches the window's events
+/// rather than sit in front of the drawing, where it would take the ordinary
+/// clicks and drags as well.
+private struct RightClick: NSViewRepresentable {
+    let action: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+
+    final class Catcher: NSView {
+        var action: ((CGPoint) -> Void)?
+        private var monitor: Any?
+
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+                guard let self, event.window === self.window,
+                      event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
+                let point = self.convert(event.locationInWindow, from: nil)
+                guard self.bounds.contains(point) else { return event }
+                self.action?(point)
+                return nil
+            }
+        }
+
+        private func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        deinit { stop() }
+    }
+}
+
 /// A small picture of a layout for the list.
 struct LayoutThumbnail: View {
     let layout: Layout
@@ -412,15 +659,14 @@ final class LayoutEditorWindow {
 
     func show(store: LayoutStore) {
         if window == nil {
-            // Sizes are shown for the main display; the layout itself is
-            // proportional and applies to every display.
-            let display = NSScreen.main ?? NSScreen.screens[0]
-            let screen = ScreenMetrics(size: display.visibleFrame.size, scale: display.backingScaleFactor)
-            let created = NSWindow(contentViewController: NSHostingController(rootView: LayoutEditorView(store: store, screen: screen)))
+            // Opens on the display in front; the view follows displays as
+            // they come and go.
+            let view = LayoutEditorView(store: store, displays: Display.all(), initialDisplay: Display.current?.id)
+            let created = NSWindow(contentViewController: NSHostingController(rootView: view))
             created.title = "Vyuha Layouts"
             created.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             created.isReleasedWhenClosed = false
-            created.setContentSize(NSSize(width: 1000, height: 620))
+            created.setContentSize(NSSize(width: 1040, height: 680))
             created.center()
             window = created
         }

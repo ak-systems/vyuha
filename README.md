@@ -11,8 +11,16 @@ drag.
 
 ## Layouts
 
-The menu-bar icon lists the saved layouts; choose one to use it. **Edit
-Layouts…** opens a window to arrange them:
+The menu-bar icon lists the saved layouts; choose one to use it. With more
+than one display connected, each display has its own entry and its own layout.
+**Edit Layouts…** opens a window to arrange them:
+
+- With several displays, pick the one to arrange along the top. The drawing
+  takes its shape, sizes are its pixels, and **Use on** *display* puts the
+  selected layout to work there. The list marks the layout each display uses.
+- **Suggested for this display** lists layouts that suit its shape (more
+  columns on an ultrawide, rows on a portrait screen); **+** adds one to your
+  layouts.
 
 - Set the number of columns and rows, then drag the lines between zones to
   resize them.
@@ -20,20 +28,25 @@ Layouts…** opens a window to arrange them:
   side and the other follows, so the sides stay equal around a wider or
   narrower middle. **Mirror top and bottom** does the same for rows.
 - Drag from one zone to another to merge them into one, for a zone that spans
-  several columns or rows. Double-click a merged zone to split it.
+  several columns or rows.
+- Right-click a zone to split it in two, **Left and Right** or **Top and
+  Bottom**. Pointing at either shows the result in place before you choose.
+  Only that zone changes: its neighbours keep their size. A merged zone can
+  also be split back **Into Cells**.
 - Click a zone to constrain it: under the drawing, set its **Width** or
   **Height** to *Same as* another zone. The two then resize together, and a
   line that would break the constraint does not move. Zones that cannot
   match (one inside the other, or contradicting another constraint) are not
   offered.
-- Each zone shows its share of the screen and its size in pixels on the main
-  display.
+- Each zone shows its share of the screen and its size in pixels on the
+  display being arranged.
 - Add, duplicate, rename and delete layouts in the list on the left.
 
 It starts with three: a 3 × 2 grid, *Wide Centre* (a half-width middle at full
-height between two stacked quarters) and *Halves*. One layout is in use at a
-time, on every display. They are saved in
-`~/Library/Application Support/Vyuha/layouts.json`.
+height between two stacked quarters) and *Halves*. A display that has not been
+given a layout uses the one chosen most recently. Layouts are proportions, so
+one layout can serve several displays. They are saved, with each display's
+choice, in `~/Library/Application Support/Vyuha/layouts.json`.
 
 The menu also has **Enabled** and **Launch at Login** switches.
 

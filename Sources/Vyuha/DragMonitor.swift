@@ -2,8 +2,8 @@ import AppKit
 import VyuhaCore
 
 /// Watches the mouse through an event tap, recognises a window being dragged
-/// by its title bar, and snaps it to the zone of the layout in use that it is
-/// dropped on.
+/// by its title bar, and snaps it to the zone it is dropped on, in the layout
+/// of the display it is dropped on.
 final class DragMonitor {
     private enum State {
         case idle
@@ -134,7 +134,7 @@ final class DragMonitor {
         }
     }
 
-    /// The usable area of the screen under the cursor, the layout in use, and
+    /// The usable area of the screen under the cursor, that display's layout, and
     /// the zone whose drop target the cursor is on. `location` is in Quartz
     /// coordinates.
     private func target(at location: CGPoint) -> (area: CGRect, layout: Layout, index: Int?, primaryHeight: CGFloat)? {
@@ -143,7 +143,7 @@ final class DragMonitor {
         let point = flipY(location, primaryHeight: height)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return nil }
         let area = screen.visibleFrame
-        let layout = store.active
+        let layout = store.layout(forDisplay: Display.key(of: screen))
         return (area, layout, layout.zoneIndex(at: point, in: area), height)
     }
 
