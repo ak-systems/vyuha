@@ -7,11 +7,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var monitor = DragMonitor(store: store)
     private let editor = LayoutEditorWindow()
     private let updater = Updater()
+    @MainActor private lazy var account = Account(openBrowser: { NSWorkspace.shared.open($0) })
+    @MainActor private lazy var sync = SyncEngine(store: store, account: account,
+                                                  stateURL: LayoutStore.folder.appendingPathComponent("sync.json"))
+    @MainActor private lazy var accountWindow = AccountWindow()
     private var statusItem: NSStatusItem!
     private var needsPermission = true
     private var permissionTimer: Timer?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "square.grid.3x2", accessibilityDescription: "Vyuha")
 
@@ -25,9 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startWhenTrusted()
         watchForReplacement()
 
+        sync.start()
+
         // Quietly, now and once a day: the menu then offers the update.
         updater.check { _ in }
-        Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in self?.updater.check { _ in } }
+        Timer.scheduledTimer(timeInterval: 24 * 60 * 60, target: self, selector: #selector(dailyUpdateCheck), userInfo: nil, repeats: true)
+    }
+
+    @objc private func dailyUpdateCheck() {
+        updater.check { _ in }
     }
 
     @objc private func checkForUpdates() {
@@ -160,8 +170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func editLayouts() {
+    @MainActor @objc private func editLayouts() {
         editor.show(store: store)
+        sync.sync() // changes made on another Mac, before editing here
+    }
+
+    @MainActor @objc private func showAccount() {
+        accountWindow.show(account: account, sync: sync)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -194,7 +209,7 @@ extension AppDelegate: NSMenuDelegate {
     /// Built each time the menu opens: the layouts change in the editor,
     /// displays come and go, and the login item can be switched off in System
     /// Settings.
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
         func add(_ title: String, _ action: Selector, on: Bool = false) -> NSMenuItem {
@@ -221,6 +236,7 @@ extension AppDelegate: NSMenuDelegate {
             }
         }
         _ = add("Edit Layouts…", #selector(editLayouts))
+        _ = add(account.isSignedIn ? "Account (Syncing Layouts)…" : "Account…", #selector(showAccount))
         menu.addItem(.separator())
         _ = add("Enabled", #selector(toggleEnabled), on: monitor.enabled)
         _ = add("Launch at Login", #selector(toggleLaunchAtLogin), on: SMAppService.mainApp.status == .enabled)

@@ -65,6 +65,33 @@ day; **Check for Updates…** looks now. When there is one, **Update to** *x*
 installs it with `brew upgrade --cask vyuha` and the app restarts into it (a
 copy not installed by Homebrew opens the release page instead).
 
+## Account
+
+Layouts can follow you between Macs. Choose **Account…** in the menu, enter
+the address of a sync server, and sign in; the browser opens your
+organisation's sign-in page and hands the result back to Vyuha on a local
+port. Nothing is built in: no server is contacted until you enter one.
+
+Once signed in, Vyuha keeps this Mac's layouts and the account's copy the
+same: at launch, after an edit, every five minutes, and on **Sync Now**. Changes made on
+different Macs are merged layout by layout; when both changed the same
+thing, this Mac's version is kept. A display uses the layout chosen for it
+on any Mac, and a display of the same model and resolution takes that
+choice until you pick another. Signing out, or losing the server, leaves the
+layouts on this Mac as they are.
+
+The tokens are kept in the Keychain. A sync server is any HTTPS service that
+answers:
+
+- `GET /.well-known/vyuha-sync` with `{"issuer", "client_id", "scope",
+  "redirect_uris"}`, naming an OpenID Connect issuer and a public client
+  that allows the authorization code flow with PKCE (S256) and the redirects
+  `http://127.0.0.1:47821/callback` and `http://127.0.0.1:47822/callback`;
+- `GET` and `PUT /v1/profile` with the access token as a Bearer token. The
+  body is `{"document": …}`; replies carry `{"version", "updatedAt",
+  "document"}`. A `PUT` sends `If-Match: "<version>"`, or `If-None-Match: *`
+  for the first copy, and gets `412` with the current copy when it has moved.
+
 ## Install
 
 ```sh
