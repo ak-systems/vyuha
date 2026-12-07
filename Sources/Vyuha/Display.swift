@@ -31,7 +31,13 @@ struct Display: Identifiable, Hashable {
     init(_ screen: NSScreen) {
         self.init(id: Self.key(of: screen), name: screen.localizedName, frame: screen.frame.size,
                   usable: screen.visibleFrame.size, scale: screen.backingScaleFactor)
+        Self.models[id] = "model:\(name)@\(resolution.replacingOccurrences(of: " × ", with: "x"))"
     }
+
+    /// For each monitor seen, a name for its make and resolution. A monitor
+    /// with no layout of its own takes the one chosen for another of its
+    /// kind, such as the same model on another computer.
+    private(set) static var models: [String: String] = [:]
 
     static func all() -> [Display] { NSScreen.screens.map(Display.init) }
 
@@ -53,6 +59,7 @@ struct Display: Identifiable, Hashable {
             key = "display-\(id)"
         }
         keys[id] = key
+        _ = Display(screen) // records its model
         return key
     }
 }

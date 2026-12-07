@@ -34,12 +34,12 @@ final class LayoutStore: ObservableObject {
 
     /// The layout a display uses: its own, or the one chosen most recently.
     func layout(forDisplay key: String) -> Layout {
-        library.layout(forDisplay: key)
+        library.layout(forDisplay: key, model: Display.models[key])
     }
 
     func assign(_ id: UUID, toDisplay key: String) {
         let before = library
-        library.assign(id, toDisplay: key)
+        library.assign(id, toDisplay: key, model: Display.models[key])
         if library != before { scheduleSave() }
     }
 
@@ -50,6 +50,19 @@ final class LayoutStore: ObservableObject {
         guard layout != library.layouts[index], layout.isValid else { return }
         library.layouts[index] = layout
         scheduleSave()
+    }
+
+    /// Takes a whole library, as merged with the account's copy.
+    func replace(_ merged: LayoutLibrary) {
+        guard merged != library, !merged.layouts.isEmpty, merged.layouts.allSatisfy(\.isValid) else { return }
+        library = merged
+        scheduleSave()
+    }
+
+    /// Where the files are kept.
+    static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vyuha", isDirectory: true)
     }
 
     /// Adds a copy of `source`, or a plain 3 × 2 grid, after it in the list.

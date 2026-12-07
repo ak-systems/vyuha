@@ -866,7 +866,7 @@ public struct LayoutLibrary: Codable, Equatable {
     /// most recently.
     public var activeID: UUID
     /// Display key (see the app's `Display`) to the layout it uses.
-    public private(set) var assignments: [String: UUID]
+    public internal(set) var assignments: [String: UUID]
 
     public init(layouts: [Layout], activeID: UUID) {
         self.layouts = layouts
@@ -891,13 +891,19 @@ public struct LayoutLibrary: Codable, Equatable {
         layouts.first { $0.id == activeID } ?? layouts[0]
     }
 
-    public func layout(forDisplay key: String) -> Layout {
-        layouts.first { $0.id == assignments[key] } ?? active
+    /// The layout a display uses. `key` names the very monitor; `model`, if
+    /// given, names its make and resolution, and stands in when this monitor
+    /// has no choice of its own: the same kind of screen on another computer
+    /// starts with the same layout.
+    public func layout(forDisplay key: String, model: String? = nil) -> Layout {
+        let id = assignments[key] ?? model.flatMap { assignments[$0] }
+        return layouts.first { $0.id == id } ?? active
     }
 
-    public mutating func assign(_ id: UUID, toDisplay key: String) {
+    public mutating func assign(_ id: UUID, toDisplay key: String, model: String? = nil) {
         guard layouts.contains(where: { $0.id == id }) else { return }
         assignments[key] = id
+        if let model { assignments[model] = id }
         activeID = id
     }
 

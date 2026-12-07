@@ -572,6 +572,84 @@ do {
           "an assignment to a missing layout is dropped on load")
 }
 
+// MARK: Merging libraries
+
+do {
+    let base = LayoutLibrary.standard
+    let (a, b, c) = (base.layouts[0], base.layouts[1], base.layouts[2])
+
+    check(LayoutLibrary.merged(base: base, local: base, remote: base) == base, "nothing changed, nothing changes")
+
+    // Each side changes a different layout: both changes are kept.
+    var local = base, remote = base
+    local.layouts[0].name = "Mine"
+    remote.layouts[1].name = "Theirs"
+    var merged = LayoutLibrary.merged(base: base, local: local, remote: remote)
+    check(merged.layouts.map(\.name) == ["Mine", "Theirs", c.name], "changes on both sides: \(merged.layouts.map(\.name))")
+
+    // Both change the same one: this computer's wins.
+    remote.layouts[0].name = "Other"
+    merged = LayoutLibrary.merged(base: base, local: local, remote: remote)
+    check(merged.layouts[0].name == "Mine", "a clash goes to this computer")
+
+    // Added on each side.
+    local = base; remote = base
+    local.layouts.append(Layout(name: "L", columns: 2, rows: 2))
+    remote.layouts.append(Layout(name: "R", columns: 5, rows: 1))
+    merged = LayoutLibrary.merged(base: base, local: local, remote: remote)
+    check(merged.layouts.map(\.name) == [a.name, b.name, c.name, "L", "R"], "additions from both: \(merged.layouts.map(\.name))")
+
+    // Removed elsewhere, untouched here: gone. Removed elsewhere but edited here: kept.
+    local = base; remote = base
+    remote.remove(b.id)
+    check(!LayoutLibrary.merged(base: base, local: local, remote: remote).layouts.contains { $0.id == b.id }, "a removal elsewhere is honoured")
+    local.layouts[1].name = "Edited"
+    check(LayoutLibrary.merged(base: base, local: local, remote: remote).layouts.contains { $0.name == "Edited" }, "unless it was edited here")
+    // Removed here: stays gone, even if it was edited elsewhere meanwhile (a clash, and this computer's side wins).
+    local = base; remote = base
+    local.remove(b.id)
+    check(!LayoutLibrary.merged(base: base, local: local, remote: remote).layouts.contains { $0.id == b.id }, "a removal here holds")
+    remote.layouts[1].name = "Edited there"
+    check(!LayoutLibrary.merged(base: base, local: local, remote: remote).layouts.contains { $0.id == b.id }, "even against an edit elsewhere")
+
+    // Displays: each side's choices are kept; a clash goes to this computer.
+    local = base; remote = base
+    local.assign(b.id, toDisplay: "here")
+    remote.assign(c.id, toDisplay: "there")
+    merged = LayoutLibrary.merged(base: base, local: local, remote: remote)
+    check(merged.assignments == ["here": b.id, "there": c.id] && merged.activeID == b.id, "both displays keep their layouts: \(merged.assignments)")
+    remote.assign(c.id, toDisplay: "here")
+    check(LayoutLibrary.merged(base: base, local: local, remote: remote).assignments["here"] == b.id, "this computer's choice for a display wins")
+    // A display whose layout was removed elsewhere falls back.
+    local = base; remote = base
+    local.assign(b.id, toDisplay: "here")
+    let agreed = local
+    remote = agreed
+    remote.remove(b.id)
+    merged = LayoutLibrary.merged(base: agreed, local: local, remote: remote)
+    check(merged.assignments["here"] == nil && merged.layouts.contains { $0.id == merged.activeID }, "no display is left pointing at nothing")
+
+    // First time: two computers that both started with the standard layouts.
+    var other = LayoutLibrary.standard // same layouts under other ids
+    other.layouts.append(Layout(name: "Extra", columns: 4, rows: 1))
+    var mine = base
+    mine.assign(b.id, toDisplay: "here")
+    mine.layouts[2].name = "Halves, mine"
+    merged = LayoutLibrary.merged(base: nil, local: mine, remote: other)
+    check(merged.layouts.map(\.name).sorted() == ["Extra", "Grid 3 × 2", "Halves", "Halves, mine", "Wide Centre"],
+          "standard layouts are not doubled: \(merged.layouts.map(\.name))")
+    check(merged.assignments["here"] == other.layouts[1].id && merged.activeID == other.layouts[1].id, "and choices follow to the kept copy")
+    check((try? LayoutLibrary(data: merged.encoded())) == merged, "the result is a valid library")
+
+    // The same kind of screen elsewhere starts with the same layout.
+    var library = base
+    library.assign(c.id, toDisplay: "uuid-1", model: "model:Dell@6144x2560")
+    check(library.layout(forDisplay: "uuid-2", model: "model:Dell@6144x2560") == c, "a model stands in for an unknown monitor")
+    library.assign(a.id, toDisplay: "uuid-9")
+    check(library.layout(forDisplay: "uuid-2", model: "model:Dell@6144x2560") == c, "ahead of the latest choice")
+    check(library.layout(forDisplay: "uuid-1", model: "model:Other") == c && library.layout(forDisplay: "x") == a, "its own choice first, the latest last")
+}
+
 // MARK: Versions
 
 do {
