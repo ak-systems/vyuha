@@ -1,10 +1,12 @@
 import AppKit
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitor = DragMonitor()
     private var statusItem: NSStatusItem!
     private var enabledItem: NSMenuItem!
     private var permissionItem: NSMenuItem!
+    private var loginItem: NSMenuItem!
     private var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -15,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionItem = menu.addItem(withTitle: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         enabledItem = menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         enabledItem.state = .on
+        loginItem = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        menu.delegate = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Vyuha", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
@@ -89,8 +93,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         enabledItem.state = monitor.enabled ? .on : .off
     }
 
+    @objc private func toggleLaunchAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled {
+                try service.unregister()
+            } else {
+                try service.register()
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not change Launch at Login"
+            alert.informativeText = error.localizedDescription
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
     @objc private func openAccessibilitySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    /// Read each time the menu opens: the login item can also be switched off
+    /// in System Settings → General → Login Items.
+    func menuWillOpen(_ menu: NSMenu) {
+        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 }
 

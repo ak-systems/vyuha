@@ -9,8 +9,9 @@ bin=build/bin/Vyuha
 
 app=build/Vyuha.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/Vyuha"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 version="${VERSION:-0.0.0}" # the release workflow passes the cask's
 cat > "$app/Contents/Info.plist" <<EOF
@@ -21,6 +22,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleIdentifier</key><string>systems.ak.vyuha</string>
   <key>CFBundleName</key><string>Vyuha</string>
   <key>CFBundleExecutable</key><string>Vyuha</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
