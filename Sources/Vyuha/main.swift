@@ -1,12 +1,13 @@
 import AppKit
 import ServiceManagement
+import VyuhaCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let monitor = DragMonitor()
+    private let store = LayoutStore()
+    private lazy var monitor = DragMonitor(store: store)
+    private let editor = LayoutEditorWindow()
     private var statusItem: NSStatusItem!
-    private var enabledItem: NSMenuItem!
-    private var permissionItem: NSMenuItem!
-    private var loginItem: NSMenuItem!
+    private var needsPermission = true
     private var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -14,14 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "square.grid.3x2", accessibilityDescription: "Vyuha")
 
         let menu = NSMenu()
-        permissionItem = menu.addItem(withTitle: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
-        enabledItem = menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
-        enabledItem.state = .on
-        loginItem = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         menu.delegate = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Vyuha", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         statusItem.menu = menu
 
         // Shows the system prompt once; the tap cannot be created before the grant.
@@ -75,12 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startWhenTrusted() {
         if AXIsProcessTrusted(), monitor.start() {
-            permissionItem.isHidden = true
+            needsPermission = false
             permissionTimer?.invalidate()
             permissionTimer = nil
             return
         }
-        permissionItem.isHidden = false
+        needsPermission = true
         if permissionTimer == nil {
             permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 self?.startWhenTrusted()
@@ -90,7 +84,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleEnabled() {
         monitor.enabled.toggle()
-        enabledItem.state = monitor.enabled ? .on : .off
+    }
+
+    @objc private func chooseLayout(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? UUID { store.activate(id) }
+    }
+
+    @objc private func editLayouts() {
+        editor.show(store: store)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store.save() // a change made in the last moment is still pending
     }
 
     @objc private func toggleLaunchAtLogin() {
@@ -116,10 +121,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuDelegate {
-    /// Read each time the menu opens: the login item can also be switched off
-    /// in System Settings → General → Login Items.
-    func menuWillOpen(_ menu: NSMenu) {
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    /// Built each time the menu opens: the layouts change in the editor, and
+    /// the login item can be switched off in System Settings.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        func add(_ title: String, _ action: Selector, on: Bool = false) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            return item
+        }
+
+        if needsPermission {
+            _ = add("Grant Accessibility Access…", #selector(openAccessibilitySettings))
+            menu.addItem(.separator())
+        }
+        for layout in store.library.layouts {
+            add(layout.name, #selector(chooseLayout(_:)), on: layout.id == store.library.activeID).representedObject = layout.id
+        }
+        _ = add("Edit Layouts…", #selector(editLayouts))
+        menu.addItem(.separator())
+        _ = add("Enabled", #selector(toggleEnabled), on: monitor.enabled)
+        _ = add("Launch at Login", #selector(toggleLaunchAtLogin), on: SMAppService.mainApp.status == .enabled)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Vyuha", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 }
 

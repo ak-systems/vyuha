@@ -2,7 +2,8 @@ import AppKit
 import VyuhaCore
 
 /// Watches the mouse through an event tap, recognises a window being dragged
-/// by its title bar, and snaps it to the grid cell it is dropped on.
+/// by its title bar, and snaps it to the zone of the layout in use that it is
+/// dropped on.
 final class DragMonitor {
     private enum State {
         case idle
@@ -23,10 +24,14 @@ final class DragMonitor {
     private static let watchLimit: CFAbsoluteTime = 0.4
 
     var enabled = true
-    private let grid = Grid()
+    private let store: LayoutStore
     private let overlay = Overlay()
     private var state = State.idle
     private var tap: CFMachPort?
+
+    init(store: LayoutStore) {
+        self.store = store
+    }
 
     /// Fails (returns false) until the app has the Accessibility permission.
     func start() -> Bool {
@@ -116,27 +121,30 @@ final class DragMonitor {
             overlay.hide()
             return
         }
-        overlay.show(on: target.area, grid: grid, highlighted: target.index)
+        overlay.show(on: target.area, layout: target.layout, highlighted: target.index)
     }
 
     private func drop(_ window: AXUIElement, at location: CGPoint) {
         guard let target = target(at: location), let index = target.index else { return }
-        let frame = flipY(grid.cell(index, in: target.area), primaryHeight: target.primaryHeight)
+        let zone = target.layout.zones[index]
+        let frame = flipY(target.layout.frame(of: zone, in: target.area), primaryHeight: target.primaryHeight)
         // After the mouse-up has reached the app, so its own drag has ended.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
             AX.setFrame(frame, of: window)
         }
     }
 
-    /// The usable area of the screen under the cursor, and the cell whose drop
-    /// target the cursor is on. `location` is in Quartz coordinates.
-    private func target(at location: CGPoint) -> (area: CGRect, index: Int?, primaryHeight: CGFloat)? {
+    /// The usable area of the screen under the cursor, the layout in use, and
+    /// the zone whose drop target the cursor is on. `location` is in Quartz
+    /// coordinates.
+    private func target(at location: CGPoint) -> (area: CGRect, layout: Layout, index: Int?, primaryHeight: CGFloat)? {
         guard let primary = NSScreen.screens.first else { return nil }
         let height = primary.frame.height
         let point = flipY(location, primaryHeight: height)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return nil }
         let area = screen.visibleFrame
-        return (area, grid.index(at: point, in: area), height)
+        let layout = store.active
+        return (area, layout, layout.zoneIndex(at: point, in: area), height)
     }
 
     private func reset() {
