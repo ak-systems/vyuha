@@ -28,7 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.read.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Read the version
         id: read
         env:
@@ -56,6 +56,8 @@ jobs:
             args: --target universal-apple-darwin --bundles app,dmg
           - os: windows-latest
             args: --bundles nsis
+          # The oldest Ubuntu GitHub offers, on purpose: a Linux build runs only where the C library is at least as
+          # new as the one it was built with, so building on the newest would shut out every older system.
           - os: ubuntu-22.04
             args: --bundles deb,appimage
     runs-on: ${{ matrix.os }}
@@ -65,7 +67,7 @@ jobs:
     env:
       version: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -138,7 +140,7 @@ jobs:
           esac
           ls -l out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bundles-${{ runner.os }}
           path: out
@@ -152,11 +154,11 @@ jobs:
     env:
       version: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           pattern: bundles-*
