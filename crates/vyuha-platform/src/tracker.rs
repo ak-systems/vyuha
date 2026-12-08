@@ -197,8 +197,23 @@ mod tests {
         tracker.handle_at(Input::Moved(at(to)), t0 + Duration::from_millis(40));
     }
 
+    /// The frames the drop's thread sets: waited for up to a deadline, not
+    /// a fixed time, as a busy CI runner can take longer than any guess.
+    fn settled(desktop: &Fake) -> Vec<Rect> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let set = desktop.set.lock().unwrap().clone();
+            if !set.is_empty() || Instant::now() >= deadline {
+                return set;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The frames set once a drop's thread would have run: for a drop that
+    /// sets none, which no deadline can prove.
     fn settle(desktop: &Fake) -> Vec<Rect> {
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(DROP_DELAY * 5);
         desktop.set.lock().unwrap().clone()
     }
 
@@ -209,7 +224,7 @@ mod tests {
         drag(&desktop, &mut tracker, 300.0);
         assert_eq!(log.0.lock().unwrap().last().unwrap(), "show Some(0)");
         tracker.handle(Input::Up(at(300.0)));
-        assert_eq!(settle(&desktop), vec![Rect::new(0.0, 0.0, 500.0, 500.0)]);
+        assert_eq!(settled(&desktop), vec![Rect::new(0.0, 0.0, 500.0, 500.0)]);
         assert_eq!(log.0.lock().unwrap().last().unwrap(), "hide");
     }
 
