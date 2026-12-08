@@ -3,5 +3,4 @@
 "process.env.NODE_ENV" = "'production'"
 
 [test]
-root = "ui"
 preload = ["./ui/src/test-setup.ts"]

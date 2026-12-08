@@ -83,6 +83,12 @@ impl Shared {
     /// Saved at once, shown in the menu and the editor, and (with `sync`)
     /// sent to the account once the changes pause.
     pub fn change(&self, sync: bool, change: impl FnOnce(&mut Library)) -> bool {
+        self.change_from(sync, false, change)
+    }
+
+    /// `editor`: the change is the editor window's own, which already shows
+    /// it, so it is not sent back there.
+    fn change_from(&self, sync: bool, editor: bool, change: impl FnOnce(&mut Library)) -> bool {
         let library = {
             let mut store = self.store.lock().unwrap();
             let mut next = store.library.clone();
@@ -94,7 +100,9 @@ impl Shared {
             store.save();
             store.library.clone()
         };
-        let _ = self.handle.emit("library", library.to_value());
+        if !editor {
+            let _ = self.handle.emit("library", library.to_value());
+        }
         tray::refresh(self);
         if sync {
             self.kick(Kick::Soon);
@@ -228,7 +236,7 @@ fn snapshot(app: tauri::State<'_, App>) -> Value {
 #[tauri::command]
 fn set_library(app: tauri::State<'_, App>, library: Value) -> Result<(), String> {
     let next = Library::from_value(library).map_err(|e| e.to_string())?;
-    app.change(true, |library| *library = next);
+    app.change_from(true, true, |library| *library = next);
     Ok(())
 }
 
