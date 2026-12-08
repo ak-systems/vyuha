@@ -341,8 +341,48 @@ fn start_when_trusted(app: App) {
     });
 }
 
+/// The menu-bar item Cmd+Q runs while the editor is in front.
+#[cfg(target_os = "macos")]
+const CLOSE_EDITOR: &str = "close-editor";
+
+/// macOS's menu bar while the editor is in front: Tauri's default with Cmd+Q
+/// closing the editor instead of quitting, as Vyuha lives in the menu bar and
+/// quits from there. Elsewhere a window has no menu bar.
+fn menu_bar(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    #[cfg(target_os = "macos")]
+    return builder
+        .menu(|handle| {
+            use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+            let info = handle.package_info();
+            let about = AboutMetadata { name: Some(info.name.clone()), version: Some(info.version.to_string()), ..Default::default() };
+            let close = MenuItemBuilder::with_id(CLOSE_EDITOR, "Close Editor").accelerator("CmdOrCtrl+Q").build(handle)?;
+            let app = SubmenuBuilder::new(handle, &info.name)
+                .about(Some(about))
+                .separator()
+                .services()
+                .separator()
+                .hide()
+                .hide_others()
+                .separator()
+                .item(&close)
+                .build()?;
+            let edit = SubmenuBuilder::new(handle, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+            let window = SubmenuBuilder::new(handle, "Window").minimize().maximize().separator().close_window().build()?;
+            MenuBuilder::new(handle).items(&[&app, &edit, &window]).build()
+        })
+        .on_menu_event(|handle, event| {
+            if event.id().as_ref() == CLOSE_EDITOR {
+                if let Some(window) = handle.get_webview_window("editor") {
+                    let _ = window.close();
+                }
+            }
+        });
+    #[cfg(not(target_os = "macos"))]
+    builder
+}
+
 pub fn run() {
-    let built = tauri::Builder::default()
+    let built = menu_bar(tauri::Builder::default())
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
             if let Some(app) = handle.try_state::<App>() {
                 open_editor(&app, "");
