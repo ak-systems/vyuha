@@ -198,11 +198,12 @@ release's `latest.json` when they start and once a day, and install the update
 themselves. It publishes a pre-release unless told otherwise, and a
 pre-release is never offered to installed copies.
 
-Once, before the first release: make the updater's key pair with
-`(cd app && bun run tauri signer generate)`, put the public key in
-`app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), and the private
-key and its password in the repository's `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Lose the key and installed
-copies can no longer be updated. The macOS build is signed with the same
+Update files are signed with the updater's key: its public half is
+`plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`, and the private
+key and its password are the repository's `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Installed copies accept only
+updates signed with it, so if the key is lost they can no longer be updated
+(`bun run tauri signer generate` makes a new pair, for new installs only).
+The macOS build is signed with the same
 identity as the Swift app, so the Accessibility grant carries over. Windows
 builds are not code-signed: SmartScreen warns on first run.
