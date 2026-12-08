@@ -1,0 +1,213 @@
+/*
+ * The layout editor's styles, complete in themselves: every colour, size and font is a --vy-* variable with a default
+ * below (light, and dark by the system's setting), so the editor looks right with no other stylesheet. A host page
+ * with a design of its own sets the variables on .vy-root (see ui/README.md); the defaults sit in :where(), so the
+ * host's rule wins wherever it is written.
+ *
+ * .vy-root carries the variables and nothing else. The editor's outermost element is .vy-root.vy-editor; a drawing
+ * or a preview used alone goes inside any element with class vy-root.
+ */
+:where(.vy-root) {
+  --vy-bg: #f6f7f9;
+  --vy-panel: #ffffff;
+  --vy-panel-2: #eef0f3;
+  --vy-border: #d7dbe0;
+  --vy-text: #1f2937;
+  --vy-muted: #5b6472;
+  --vy-faint: #6b7280;
+  --vy-accent: #c2710c;
+  --vy-on-accent: #111111;
+  --vy-focus: #a3480a;
+  --vy-link: #1d4ed8;
+  --vy-ok: #166534;
+  --vy-warn: #92400e;
+  --vy-attention: #a3480a;
+  --vy-c-1: #3b82f6;
+  --vy-c-2: #d97706;
+  --vy-c-3: #8b5cf6;
+  --vy-shadow: 0 8px 24px rgb(15 23 42 / 0.16);
+  --vy-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --vy-fs-2xs: 10px;
+  --vy-fs-xs: 11px;
+  --vy-fs-sm: 12px;
+  --vy-fs-base: 13px;
+  --vy-fs-lg: 15px;
+  --vy-fs-h1: 20px;
+  --vy-lh: 1.45;
+  --vy-radius-sm: 4px;
+  --vy-radius: 6px;
+  --vy-radius-pill: 999px;
+  --vy-control-pad: 4px 8px;
+  --vy-control-radius: var(--vy-radius);
+  --vy-gutter: 14px;
+  --vy-z-popover: 50;
+  /* How far below the window's top the inspector stays while the page scrolls: a host with a fixed bar on top sets its height plus a gap. */
+  --vy-sticky-top: 12px;
+  /* The gap between zones in the drawing (half of it on each side of a line). */
+  --vy-gap: 3px;
+}
+@media (prefers-color-scheme: dark) {
+  :where(.vy-root) {
+    --vy-bg: #0b0f19;
+    --vy-panel: #111827;
+    --vy-panel-2: #1a2234;
+    --vy-border: #253046;
+    --vy-text: #e5e7eb;
+    --vy-muted: #9aa3b2;
+    --vy-faint: #5b6473;
+    --vy-accent: #f59e0b;
+    --vy-focus: #f59e0b;
+    --vy-link: #93c5fd;
+    --vy-ok: #4ade80;
+    --vy-warn: #fbbf24;
+    --vy-attention: #fbbf24;
+    --vy-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  }
+}
+
+/* Elements inside the editor (and inside a drawing used alone). All in :where(): any class below, and any rule of the host's, outranks them. */
+.vy-editor { color: var(--vy-text); background: var(--vy-bg); font: var(--vy-fs-base)/var(--vy-lh) var(--vy-sans); }
+:where(.vy-editor, .vy-canvas), :where(.vy-editor, .vy-canvas) *, :where(.vy-editor, .vy-canvas) ::before, :where(.vy-editor, .vy-canvas) ::after { box-sizing: border-box; }
+:where(.vy-editor) :where(h1, h2) { margin: 0; font-weight: 600; line-height: 1.25; }
+:where(.vy-editor) :where(h1) { font-size: var(--vy-fs-h1); }
+:where(.vy-editor) :where(p) { margin: 0 0 8px; }
+:where(.vy-editor, .vy-canvas) :where(button, input, select) {
+  font: inherit; color: inherit; background: var(--vy-panel);
+  border: 1px solid var(--vy-border); border-radius: var(--vy-control-radius); padding: var(--vy-control-pad);
+}
+:where(.vy-editor, .vy-canvas) :where(input[type="text"]) { min-width: 0; }
+:where(.vy-editor, .vy-canvas) :where(input)::placeholder { color: var(--vy-faint); }
+:where(.vy-editor, .vy-canvas) :where(button) { cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+:where(.vy-editor, .vy-canvas) :where(button:disabled) { opacity: 0.5; cursor: default; }
+:where(.vy-editor, .vy-canvas) :where(:focus-visible) { outline: 2px solid var(--vy-focus); outline-offset: 1px; }
+:where(.vy-editor, .vy-canvas) :where(input[type="checkbox"]) { margin: 0; accent-color: var(--vy-accent); }
+@media (hover: hover) {
+  :where(.vy-editor, .vy-canvas) :where(button:hover:not(:disabled)) { border-color: var(--vy-accent); }
+}
+@media (max-width: 600px) {
+  /* iOS zooms the page into any field under 16px when it takes focus. */
+  :where(.vy-editor, .vy-canvas) :where(input, select) { font-size: 16px; }
+}
+
+/* The monitor tabs. */
+.vy-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 12px; border-bottom: 1px solid var(--vy-border); }
+.vy-tabs button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--vy-muted); padding: 6px 12px; }
+.vy-tabs button.active { color: var(--vy-text); border-bottom-color: var(--vy-accent); }
+@media (hover: hover) { .vy-tabs button:hover:not(:disabled) { border-color: var(--vy-accent); } }
+@media (pointer: coarse) { .vy-tabs button { padding: 8px 12px; } }
+
+/* A warning: a box, or (inline) coloured text alone. */
+.vy-notice { color: var(--vy-attention); }
+.vy-notice:not(.inline) { margin: 8px 0; padding: 6px 10px; border-radius: var(--vy-radius); border: 1px solid var(--vy-border); background: var(--vy-panel-2); overflow-wrap: anywhere; }
+.vy-notice.warn { color: var(--vy-warn); border-color: color-mix(in srgb, var(--vy-warn) 40%, transparent); }
+
+/* A layout's zones drawn small. */
+.vy-preview { display: block; width: 100%; max-height: 180px; }
+.vy-preview .screen { fill: var(--vy-bg); stroke: var(--vy-border); }
+.vy-preview .zone { fill: var(--vy-accent); fill-opacity: 0.28; stroke: var(--vy-accent); }
+.vy-preview.none .screen { stroke-dasharray: 6 4; }
+.vy-preview text { fill: var(--vy-muted); font-size: 12px; font-family: var(--vy-sans); }
+.vy-unassigned { color: var(--vy-warn); }
+
+/* The layout editor, a page of its own: the layouts in a strip, the drawing, and an inspector beside it (under it when narrow). */
+.vy-editor .meta { color: var(--vy-muted); font-size: var(--vy-fs-xs); }
+.vy-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; }
+.vy-head h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.vy-back { color: var(--vy-link); text-decoration: none; white-space: nowrap; }
+.vy-back:hover { text-decoration: underline; }
+
+.vy-strip { display: flex; gap: 8px; margin: 0 0 12px; padding: 2px 2px 8px; overflow-x: auto; }
+.vy-tile {
+  flex: 0 0 128px; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 4px; min-width: 0; padding: 6px;
+  border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel-2); color: var(--vy-text); text-decoration: none; text-align: left; font-size: var(--vy-fs-xs);
+}
+.vy-tile .vy-preview { max-height: 72px; }
+.vy-tile .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vy-tile:hover { border-color: var(--vy-accent); }
+.vy-tile.active { border-color: var(--vy-accent); box-shadow: inset 0 0 0 1px var(--vy-accent); }
+.vy-tile.suggested { border-style: dashed; background: none; color: var(--vy-muted); }
+.vy-tile.suggested .vy-preview { opacity: 0.55; }
+.vy-tile.new { justify-content: center; align-items: center; border-style: dashed; background: none; color: var(--vy-muted); }
+
+.vy-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.vy-edit { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--vy-gutter); align-items: start; }
+.vy-stage { min-width: 0; }
+.vy-inspector { display: flex; flex-direction: column; gap: var(--vy-gutter); position: sticky; top: var(--vy-sticky-top); }
+.vy-inspector section { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); }
+.vy-inspector h2 { font-size: var(--vy-fs-sm); color: var(--vy-muted); }
+.vy-inspector p { margin: 0; }
+.vy-field { display: flex; flex-direction: column; gap: 4px; }
+.vy-field > span { color: var(--vy-muted); font-size: var(--vy-fs-xs); }
+.vy-field input { width: 100%; min-width: 0; }
+.vy-stepper { display: flex; align-items: center; gap: 6px; }
+.vy-stepper > span { flex: 1; }
+.vy-stepper > output { min-width: 1.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.vy-stepper > button { min-width: 30px; justify-content: center; }
+.vy-used { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px 10px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius-sm); }
+.vy-used legend { color: var(--vy-muted); font-size: var(--vy-fs-xs); padding: 0 4px; }
+.vy-used label { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.vy-constraints { display: flex; flex-direction: column; gap: 8px; }
+.vy-constraints button { justify-content: center; }
+.vy-pair { display: flex; flex-wrap: wrap; gap: 6px; }
+.vy-pair > * { flex: 1 1 110px; min-width: 0; }
+.vy-pair > input.vy-ratio { flex: 0 0 64px; }
+@media (max-width: 900px) {
+  .vy-edit { grid-template-columns: minmax(0, 1fr); }
+  .vy-inspector { position: static; }
+}
+
+.vy-canvas { position: relative; width: 100%; margin: 0 auto 10px; border-radius: var(--vy-radius); background: var(--vy-bg); border: 1px solid var(--vy-border); user-select: none; -webkit-user-select: none; }
+.vy-zone {
+  position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  padding: 2px; margin: 0; overflow: hidden; white-space: nowrap; color: var(--vy-text); touch-action: pan-y;
+  /* The transparent border is the gap between zones; the line round a zone is drawn inside it. */
+  border: var(--vy-gap) solid transparent; border-radius: var(--vy-radius); background: color-mix(in srgb, var(--vy-accent) 22%, transparent); background-clip: padding-box;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--vy-accent) 70%, transparent);
+}
+.vy-zone:hover:not(:disabled) { border-color: transparent; }
+.vy-zone[aria-pressed="true"] { background-color: color-mix(in srgb, var(--vy-accent) 40%, transparent); box-shadow: inset 0 0 0 3px var(--vy-accent); }
+.vy-zone:focus-visible { outline: 2px solid var(--vy-focus); outline-offset: -4px; }
+.vy-zone .n { font-size: var(--vy-fs-lg); font-weight: 600; line-height: 1.1; }
+.vy-zone .share, .vy-zone .px, .vy-zone .shape { font-size: var(--vy-fs-2xs); }
+.vy-zone .px { color: var(--vy-muted); }
+.vy-zone .shape { color: var(--vy-accent); font-weight: 600; }
+.vy-zone .shape.broken { color: var(--vy-warn); }
+.vy-mark { position: absolute; padding: 0 5px; border-radius: var(--vy-radius-pill); font-size: var(--vy-fs-2xs); font-weight: 700; line-height: 1.5; color: var(--vy-on-accent); background: var(--vy-accent); }
+.vy-mark.across { bottom: 8px; left: 50%; transform: translateX(-50%); }
+.vy-mark.down { left: 8px; top: 8px; }
+.vy-mark.g1 { background: var(--vy-ok); }
+.vy-mark.g2 { background: var(--vy-c-1); }
+.vy-mark.g3 { background: var(--vy-c-2); }
+.vy-mark.g4 { background: var(--vy-c-3); }
+.vy-mark.g5 { background: var(--vy-attention); }
+.vy-mark.broken { background: var(--vy-warn); }
+
+.vy-handle { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.vy-handle.v { width: 14px; margin-left: -7px; cursor: col-resize; }
+.vy-handle.h { height: 14px; margin-top: -7px; cursor: row-resize; }
+.vy-handle::after { content: ""; border-radius: var(--vy-radius-pill); background: var(--vy-muted); }
+.vy-handle.v::after { width: 4px; height: min(36px, 40%); }
+.vy-handle.h::after { height: 4px; width: min(36px, 40%); }
+.vy-handle:focus-visible { outline: 2px solid var(--vy-focus); outline-offset: -2px; }
+.vy-handle:hover::after, .vy-handle:focus-visible::after { background: var(--vy-text); }
+
+.vy-would { position: absolute; z-index: 2; pointer-events: none; }
+.vy-would::after { content: ""; position: absolute; inset: var(--vy-gap); border: 3px dashed var(--vy-accent); border-radius: var(--vy-radius-sm); background: color-mix(in srgb, var(--vy-accent) 28%, transparent); }
+
+.vy-menu { position: absolute; z-index: var(--vy-z-popover); width: 300px; max-width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); box-shadow: var(--vy-shadow); }
+.vy-menu hr { width: 100%; margin: 3px 0; border: 0; border-top: 1px solid var(--vy-border); }
+.vy-menu-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; border-radius: var(--vy-radius-sm); }
+.vy-menu-row .why { color: var(--vy-muted); font-size: var(--vy-fs-2xs); overflow: hidden; text-overflow: ellipsis; }
+.vy-menu-row:not([aria-disabled="true"]):hover, .vy-menu-row:not([aria-disabled="true"]):focus-visible { background: var(--vy-accent); color: var(--vy-on-accent); }
+.vy-menu [aria-disabled="true"] { color: var(--vy-muted); cursor: default; }
+.vy-menu-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 3px 8px; }
+.vy-menu-chips > span { margin-right: auto; }
+.vy-menu-chip { padding: 3px 7px; border: 0; border-radius: var(--vy-radius-sm); background: var(--vy-panel-2); font-size: var(--vy-fs-xs); }
+.vy-menu-chip.active { background: color-mix(in srgb, var(--vy-accent) 30%, transparent); }
+.vy-menu-chip:not([aria-disabled="true"]):hover { background: var(--vy-accent); color: var(--vy-on-accent); }
+
+/* The quick actions beside the selected zones; the inspector has them all, and is what a narrow screen uses. */
+.vy-float { position: absolute; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 4px; white-space: nowrap; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); box-shadow: var(--vy-shadow); }
+.vy-float button, .vy-float select { padding: 3px 8px; font-size: var(--vy-fs-xs); }
+.vy-float select { max-width: 150px; }
+@media (max-width: 600px) { .vy-float { display: none; } }

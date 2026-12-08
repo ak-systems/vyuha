@@ -145,3 +145,64 @@ publishes release `v<version>`, which is what the cask downloads. Every
 release must be signed with the same identity, or macOS drops the
 Accessibility grant on upgrade; `Scripts/make-signing-cert.sh` makes a new one
 if it is ever lost.
+
+## The cross-platform app (in progress)
+
+The same app for macOS, Windows and Linux is being built beside the Swift one,
+which stays the released app until the new one has been used for real on each
+system. Nothing above changes until then.
+
+| Where | What |
+| --- | --- |
+| `crates/vyuha-core` | The layout engine, the library and the merge of two copies, in Rust: a port of `Sources/VyuhaCore`. |
+| `crates/vyuha-platform` | Screens, windows and the mouse on each system (Accessibility on macOS, Win32, X11), behind one trait, and the tracker that turns a drag into a snap. |
+| `app/src-tauri` | The app ([Tauri 2](https://tauri.app)): the tray menu, the zones shown during a drag, the account and sync, launch at login, updates. |
+| `app/src` | The app's pages (React): the editor window and the zones overlay. |
+| `ui` | `vyuha-ui`: the layout editor and its TypeScript engine, the package at the repository's root, shared with web pages that edit the same layouts. See [`ui/README.md`](ui/README.md). |
+| `fixtures/layout-parity.json` | Gestures and their results recorded from the Swift engine. The Rust and TypeScript engines both replay it, which is what keeps the three in step. |
+
+It reads and writes the same files as the Swift app (`layouts.json`,
+`sync.json`, the sign-in in the system's keychain), under the same bundle
+identifier, so on a Mac one can replace the other.
+
+Needs [Bun](https://bun.sh) and Rust (`rust-toolchain.toml` names the
+version); on Linux also the packages the `app` job in
+`.github/workflows/ci.yml` installs.
+
+```sh
+bun install
+bun test                              # the editor, the app's pages, the type checker
+cargo test --workspace                # the engine against the fixture, sync, sign-in, the drag tracker
+(cd app && bun run tauri dev)         # runs the app
+(cd app && bun run tauri build)       # bundles it; needs the updater's key, below
+```
+
+What has been checked, and what has not:
+
+- The Rust and TypeScript engines give the Swift engine's results on the
+  recorded fixture. The macOS backend reads the same displays the Swift app
+  recorded.
+- The app builds and bundles on macOS, Windows and Linux in CI. **It has not
+  yet been used**: snapping a real window, the overlay, the tray, sign-in and
+  the updater are untested on every system.
+- Windows: windows of programs run as administrator cannot be moved unless
+  Vyuha is too. Linux: X11 only; under Wayland a program cannot see or move
+  other programs' windows, and the app says so instead of snapping.
+
+### Releasing it
+
+`release-app` (run by hand from the Actions tab) builds all three systems from
+the version in `Cargo.toml`, signs the update files, and publishes release
+`v<version>` with a `latest.json`. Installed copies look at the latest
+release's `latest.json` when they start and once a day, and install the update
+themselves. It publishes a pre-release unless told otherwise, and a
+pre-release is never offered to installed copies.
+
+Once, before the first release: make the updater's key pair with
+`(cd app && bun run tauri signer generate)`, put the public key in
+`app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), and the private
+key and its password in the repository's `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Lose the key and installed
+copies can no longer be updated. The macOS build is signed with the same
+identity as the Swift app, so the Accessibility grant carries over. Windows
+builds are not code-signed: SmartScreen warns on first run.

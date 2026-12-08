@@ -1,0 +1,6 @@
+/* The zones shown over the screen during a drag. The window is transparent and takes no clicks. */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+#zones { position: fixed; inset: 0; }
+#zones > div { position: absolute; box-sizing: border-box; }
+.zone { border: 2px solid rgb(255 255 255 / 0.55); background: rgb(0 0 0 / 0.12); border-radius: 10px; }
+.zone.on { border: 3px solid AccentColor; background: color-mix(in srgb, AccentColor 28%, transparent); }

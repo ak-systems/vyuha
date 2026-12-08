@@ -1,0 +1,24 @@
+/* The editor window around the editor: colours and sizes are the editor's own variables (vyuha-ui/styles.css). */
+html, body { margin: 0; }
+body { background: var(--vy-bg, #f6f7f9); }
+@media (prefers-color-scheme: dark) { body { background: var(--vy-bg, #0b0f19); } }
+.app { min-height: 100vh; box-sizing: border-box; padding: 0 16px 16px; background: var(--vy-bg); color: var(--vy-text); font: var(--vy-fs-base) / var(--vy-lh) var(--vy-sans); --vy-sticky-top: 52px; }
+.app-bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 6px; padding: 8px 0; background: var(--vy-bg); border-bottom: 1px solid var(--vy-border); margin-bottom: 12px; }
+.app-bar a { padding: 4px 10px; border-radius: var(--vy-radius); color: var(--vy-muted); text-decoration: none; }
+.app-bar a[aria-current="page"] { background: var(--vy-panel-2); color: var(--vy-text); }
+.app-fill { flex: 1; }
+.app button { font: inherit; padding: var(--vy-control-pad); border-radius: var(--vy-control-radius); border: 1px solid var(--vy-border); background: var(--vy-panel); color: var(--vy-text); cursor: pointer; }
+.app button:disabled { opacity: 0.5; cursor: default; }
+.app-bar button.danger { border-color: var(--vy-attention); color: var(--vy-attention); }
+.app :focus-visible { outline: 2px solid var(--vy-focus); outline-offset: 2px; }
+.app-note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); }
+.app-note.warn { border-color: var(--vy-warn); }
+.app-note.error { border-color: var(--vy-attention); color: var(--vy-attention); }
+.app-account { max-width: 520px; display: grid; gap: 14px; }
+.app-account h1 { font-size: var(--vy-fs-h1); margin: 0; }
+.app-account p { margin: 0; }
+.app-account label { display: block; margin-bottom: 4px; color: var(--vy-muted); font-size: var(--vy-fs-sm); }
+.app-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.app-row input { flex: 1; min-width: 200px; font: inherit; padding: var(--vy-control-pad); border: 1px solid var(--vy-border); border-radius: var(--vy-control-radius); background: var(--vy-panel); color: var(--vy-text); }
+.app-muted { color: var(--vy-muted); }
+.app-bad { color: var(--vy-attention); }
