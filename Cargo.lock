@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "vyuha"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -5118,7 +5118,7 @@ dependencies = [
 
 [[package]]
 name = "vyuha-core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5127,7 +5127,7 @@ dependencies = [
 
 [[package]]
 name = "vyuha-platform"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "objc2",
  "objc2-foundation",
