@@ -863,7 +863,7 @@ impl Layout {
 
         let mut pin = Equation::new(old.len());
         pin.coefficients[(if axis == Axis::Width { 0 } else { self.columns.len() - 1 }) + divider as usize] = 1.0;
-        pin.constant = position.max(0.0).min(1.0);
+        pin.constant = position.clamp(0.0, 1.0);
         let mut equations = self.equations();
         equations.push(pin);
         let target = Equation::nearest(&old, &equations)?;

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the app's own windows may ask of it",
+  "windows": ["editor", "overlay"],
+  "permissions": ["core:event:default", "core:window:allow-set-title"]
+}
