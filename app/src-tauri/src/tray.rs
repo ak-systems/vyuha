@@ -21,13 +21,17 @@ fn menu(app: &Shared) -> tauri::Result<Menu<Wry>> {
     if app.needs_permission.load(Ordering::Relaxed) {
         menu = menu.item(&plain("grant", "Grant Accessibility Access\u{2026}", true)?).separator();
     }
-    if let Some(why) = app.unsupported.lock().unwrap().as_deref() {
+    // Copies, not guards: building an item calls into Tauri, and no lock is
+    // held across that (see `refresh`).
+    let unsupported = app.unsupported.lock().unwrap().clone();
+    if let Some(why) = unsupported.as_deref() {
         menu = menu.item(&plain("unsupported", why, false)?).separator();
     }
 
     // Each display has its own layout: one submenu apiece.
     let library = app.library();
-    for screen in app.screens.lock().unwrap().iter() {
+    let screens = app.screens.lock().unwrap().clone();
+    for screen in &screens {
         let current = library.layout_for(&screen.id, Some(&model(screen)));
         let title = format!("{}: {}", screen.name, current.map(|l| l.name.as_str()).unwrap_or("Unassigned"));
         let mut submenu = SubmenuBuilder::new(handle, title);
@@ -60,11 +64,18 @@ fn menu(app: &Shared) -> tauri::Result<Menu<Wry>> {
 }
 
 /// Rebuilds the menu: the layouts change in the editor, displays come and
-/// go, and the account signs in and out.
+/// go, and the account signs in and out. Always on the main thread, which
+/// owns the menu: built from another thread (a sync), each item waits for
+/// the main thread, and a lock held meanwhile froze the app when the main
+/// thread wanted it too.
 pub fn refresh(app: &Shared) {
-    if let (Some(tray), Ok(menu)) = (app.handle.tray_by_id(TRAY), menu(app)) {
-        let _ = tray.set_menu(Some(menu));
-    }
+    let handle = app.handle.clone();
+    let _ = app.handle.run_on_main_thread(move || {
+        let Some(app) = handle.try_state::<App>() else { return };
+        if let (Some(tray), Ok(menu)) = (handle.tray_by_id(TRAY), menu(&app)) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    });
 }
 
 fn chosen(app: &App, id: &str) {
