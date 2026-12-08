@@ -33,13 +33,20 @@ struct Agreed {
     library: Value,
 }
 
+/// The server as the Swift app writes it, which shares the file: no trailing
+/// slash, where `Url` gives a bare host one. A mismatch drops the base, and
+/// the next sync adds the two libraries together, bringing back deletions.
+fn server_name(server: &str) -> &str {
+    server.trim_end_matches('/')
+}
+
 fn agreed(file: &Path, server: &Url) -> Option<Library> {
     let agreed: Agreed = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    (agreed.server == server.as_str()).then(|| Library::from_value(agreed.library).ok()).flatten()
+    (server_name(&agreed.server) == server_name(server.as_str())).then(|| Library::from_value(agreed.library).ok()).flatten()
 }
 
 fn remember(file: &Path, server: &Url, version: u64, library: &Library) {
-    let agreed = Agreed { server: server.as_str().to_string(), version, library: library.to_value() };
+    let agreed = Agreed { server: server_name(server.as_str()).to_string(), version, library: library.to_value() };
     if let (Some(dir), Ok(data)) = (file.parent(), serde_json::to_vec(&agreed)) {
         let _ = std::fs::create_dir_all(dir);
         write_atomically(file, &data);
@@ -190,6 +197,25 @@ mod tests {
         assert!(read(&document(&library)["document"]).ok() == Some(library.clone()));
         assert!(matches!(read(&json!({"schema": 2, "library": library.to_value()})), Err(Failure::Unreadable(_))));
         assert!(matches!(read(&json!({"schema": 1, "library": {"layouts": []}})), Err(Failure::Unreadable(_))));
+    }
+
+    #[test]
+    fn the_base_is_shared_with_the_swift_app() {
+        let dir = std::env::temp_dir().join(format!("vyuha-sync-test-{}", std::process::id()));
+        let file = dir.join("sync.json");
+        let library = Library::standard();
+        let server = Url::parse("https://sync.example").unwrap();
+        // As the Swift app writes it, and as 0.11.0 did.
+        for written in ["https://sync.example", "https://sync.example/"] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&file, json!({"server": written, "version": 3, "library": library.to_value()}).to_string()).unwrap();
+            assert!(agreed(&file, &server) == Some(library.clone()), "{written}");
+        }
+        remember(&file, &server, 4, &library);
+        let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(stored["server"], "https://sync.example");
+        assert!(agreed(&file, &Url::parse("https://other.example").unwrap()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
