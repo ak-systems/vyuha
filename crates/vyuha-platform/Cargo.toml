@@ -1,0 +1,28 @@
+[package]
+name = "vyuha-platform"
+description = "What Vyuha asks of a window system: the screens, the mouse, and other apps' windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vyuha-core = { path = "../vyuha-core" }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = { version = "0.14", default-features = false, features = ["randr", "xinput"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Devices_Display",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSGeometry", "NSString", "NSValue"] }

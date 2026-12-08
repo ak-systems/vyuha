@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vyuha-core"]
+members = ["crates/vyuha-core", "crates/vyuha-platform"]
 
 [workspace.package]
 version = "0.11.0"
