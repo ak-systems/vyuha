@@ -1,0 +1,7 @@
+# Tests run on React's production build, as a host page bundles it (no `act`: they wait for the scheduler instead).
+[define]
+"process.env.NODE_ENV" = "'production'"
+
+[test]
+root = "ui"
+preload = ["./ui/src/test-setup.ts"]
