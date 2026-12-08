@@ -35,6 +35,16 @@ export interface LayoutEditorProps {
   nav: EditorNav;
   /** The text of the link back to `nav.home`, after its arrow; default "Layouts". */
   homeLabel?: string;
+  /**
+   * The monitors to offer, by id and in this order: the app passes the screens connected to its computer. Absent,
+   * every monitor on record, from every computer (the web page). Ids not on record yet are skipped.
+   */
+  monitorIds?: readonly string[];
+}
+
+/** The monitors on record that `ids` names, in its order; all of them without it. */
+function offered(all: Monitor[], ids: readonly string[] | undefined): Monitor[] {
+  return ids ? ids.flatMap((id) => all.filter((m) => m.id === id)) : all;
 }
 
 const pixels = (m: Monitor) => `${Math.round(m.width * m.scale)} × ${Math.round(m.height * m.scale)}`;
@@ -53,7 +63,7 @@ const typing = (target: EventTarget | null): boolean => {
 export function LayoutEditor(props: LayoutEditorProps) {
   const { library, apply, nav } = props;
   const saved = library.layouts.find((l) => l.id === props.layoutId)!;
-  const monitors = history(library);
+  const monitors = offered(history(library), props.monitorIds);
   const monitor = monitors.find((m) => m.id === props.monitorId)
     ?? monitors.find((m) => layoutFor(library, m)?.layout.id === saved.id)
     ?? monitors[0] ?? null;

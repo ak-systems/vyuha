@@ -126,11 +126,11 @@ impl Shared {
         let adoption = std::mem::replace(&mut self.store.lock().unwrap().adoption, Adoption::None);
         let seen: Vec<Seen> = screens.iter().map(seen).collect();
         let computer = state::computer_name();
-        let noted = self.change(true, |library| {
+        self.change(true, |library| {
             library.note(&seen, Some(&computer), apple_seconds(), adoption);
         });
-        if changed && !noted {
-            tray::refresh(self);
+        if changed {
+            self.announce(); // the menu, and the editor, which offers only the connected screens
         }
     }
 
@@ -139,7 +139,8 @@ impl Shared {
         self.announce();
     }
 
-    /// Tells the menu and the window that the account or its sync changed.
+    /// Tells the menu and the window that the account, its sync or the
+    /// connected screens changed.
     pub fn announce(&self) {
         let _ = self.handle.emit("account", ());
         tray::refresh(self);

@@ -18,7 +18,7 @@ function fakeHost(over: Partial<Snapshot> = {}) {
   };
   const listen = <T,>(list: T[]) => (fn: T) => { list.push(fn); return () => { list.splice(list.indexOf(fn), 1); }; };
   const host: Host = {
-    snapshot: async () => snapshot,
+    snapshot: async () => ({ ...snapshot }), // a fresh object each time, as from the app
     setLibrary: async (l) => { calls.saved.push(l); },
     setServer: async (a) => { calls.servers.push(a); },
     signIn: async () => { calls.signIns++; },
@@ -67,6 +67,18 @@ test("Delete asks first, and the window moves to a layout that is still there", 
   await until(() => calls.saved.length === 1, "the save");
   expect((calls.saved[0] as { layouts: unknown[] }).layouts).toHaveLength(1);
   await until(() => el.querySelector("h1")?.textContent === EQUAL.name, "the editor on what is left");
+});
+
+test("the editor offers this computer's connected screens only, and follows them as displays come and go", async () => {
+  const { host, heard, snapshot } = fakeHost({ screens: [{ id: "TV", name: "Living Room TV" }] });
+  const { host: el } = await mount(<App host={host} />);
+  const tabs = () => [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+  await until(() => tabs().length > 0, "the monitor tabs");
+  expect(tabs()).toEqual(["Living Room TV"]);
+  snapshot.screens = [{ id: "DESK", name: "Desk Display" }, { id: "TV", name: "Living Room TV" }];
+  for (const heardAccount of heard.account) heardAccount();
+  await until(() => tabs().length === 2, "the plugged-in display");
+  expect(tabs()).toEqual(["Desk Display", "Living Room TV"]);
 });
 
 test("a library the app sends replaces what is shown", async () => {

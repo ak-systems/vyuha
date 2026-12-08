@@ -159,7 +159,7 @@ export function App(props: { host: Host }) {
       {route.page === "layout" && library && layout && stray === null && (
         <LayoutEditor library={library} layoutId={layout.id} monitorId={route.monitorId} unsaved={unsaved} apply={apply} onNew={onNew}
           onUndo={steps.back > 0 ? () => step("back") : null} onRedo={steps.forward > 0 ? () => step("forward") : null}
-          nav={{ home: "", href: layoutHref, go }} />
+          nav={{ home: "", href: layoutHref, go }} monitorIds={snapshot?.screens.map((s) => s.id) ?? []} />
       )}
     </main>
   );

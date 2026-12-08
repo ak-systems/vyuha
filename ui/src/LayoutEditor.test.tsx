@@ -59,6 +59,20 @@ test("a monitor tab sends the host to the same layout on that monitor, replacing
   expect(went[2]).toEqual({ href: `/edit/${EQUAL.id}@TV`, replace: true });
 });
 
+test("given monitorIds (the app: its connected screens) the editor offers only those, in that order; absent, every one", async () => {
+  const names = (root: Element, selector: string) => [...root.querySelectorAll(selector)].map((e) => e.textContent);
+  const only = await opened({ monitorIds: ["TV", "NOT-ON-RECORD", "DESK"], monitorId: null });
+  expect(names(only.root, '[role="tab"]')).toEqual(["Living Room TV", "Desk Display"]);
+  expect(names(only.root, ".vy-used label")).toEqual(["Living Room TV", "Desk Display"]);
+  await unmountAll();
+  const one = await opened({ monitorIds: ["TV"], monitorId: "DESK" });
+  expect(names(one.root, '[role="tab"]')).toEqual(["Living Room TV"]);
+  expect(names(one.root, ".vy-used label")).toEqual(["Living Room TV"]);
+  await unmountAll();
+  const all = await opened();
+  expect(names(all.root, '[role="tab"]').length).toBeGreaterThan(1);
+});
+
 test("with no monitor in the address the editor picks one and tells the host, in place", async () => {
   const { root, went } = await opened({ monitorId: null });
   await until(() => went.length === 1, "the address to name the monitor");
