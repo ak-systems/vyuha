@@ -7,10 +7,11 @@ body { background: var(--vy-bg, #f6f7f9); }
 .app-bar a { padding: 4px 10px; border-radius: var(--vy-radius); color: var(--vy-muted); text-decoration: none; }
 .app-bar a[aria-current="page"] { background: var(--vy-panel-2); color: var(--vy-text); }
 .app-fill { flex: 1; }
-.app button { font: inherit; padding: var(--vy-control-pad); border-radius: var(--vy-control-radius); border: 1px solid var(--vy-border); background: var(--vy-panel); color: var(--vy-text); cursor: pointer; }
-.app button:disabled { opacity: 0.5; cursor: default; }
+/* The app's own controls, not the editor's: those are vyuha-ui's, the same as on the web page. */
+:is(.app-bar, .app-account) button { font: inherit; padding: var(--vy-control-pad); border-radius: var(--vy-control-radius); border: 1px solid var(--vy-border); background: var(--vy-panel); color: var(--vy-text); cursor: pointer; }
+:is(.app-bar, .app-account) button:disabled { opacity: 0.5; cursor: default; }
 .app-bar button.danger { border-color: var(--vy-attention); color: var(--vy-attention); }
-.app :focus-visible { outline: 2px solid var(--vy-focus); outline-offset: 2px; }
+:is(.app-bar, .app-account) :focus-visible { outline: 2px solid var(--vy-focus); outline-offset: 2px; }
 .app-note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); }
 .app-note.warn { border-color: var(--vy-warn); }
 .app-note.error { border-color: var(--vy-attention); color: var(--vy-attention); }
