@@ -1,0 +1,175 @@
+name: release-app
+
+# Builds the cross-platform app (app/, crates/) for macOS, Windows and Linux and publishes it as release v<version>,
+# with the signed update files and the latest.json a running copy reads. The version is the workspace's in Cargo.toml.
+#
+# Started by hand, and a pre-release unless asked otherwise: the Swift app (release.yml, Casks/vyuha.rb) is still the
+# one people install. A pre-release is never "the latest release", so no installed copy is offered it.
+#
+# Needs these secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (the updater's key, whose
+# public half is in app/src-tauri/tauri.conf.json), and SIGNING_P12 / SIGNING_P12_PASSWORD (the identity the Swift app
+# is signed with, so macOS keeps the Accessibility grant across the two).
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Publish as a pre-release (installed copies are not offered it)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: release-app
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n -E 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml | head -n 1)"
+          [ -n "$version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::v$version is already released: raise the version in Cargo.toml first"
+            exit 1
+          fi
+          if grep -q REPLACE_WITH_THE_UPDATER_PUBLIC_KEY app/src-tauri/tauri.conf.json; then
+            echo "::error::app/src-tauri/tauri.conf.json has no updater public key yet (see README, Releasing)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+          - os: windows-latest
+            args: --bundles nsis
+          - os: ubuntu-22.04
+            args: --bundles deb,appimage
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2
+
+      - name: Both kinds of Mac
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Import signing identity
+        if: runner.os == 'macOS'
+        env:
+          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          # codesign only finds identities in the search list.
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "APPLE_SIGNING_IDENTITY=Vyuha Local Signing" >> "$GITHUB_ENV"
+
+      - run: bun install --frozen-lockfile
+
+      - name: Test
+        run: |
+          (cd app && bun run build)
+          cargo test --workspace --locked
+
+      - name: Build
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bun run tauri build ${{ matrix.args }}
+
+      - name: Collect
+        run: |
+          mkdir out
+          case "$RUNNER_OS" in
+            macOS)
+              bundle=target/universal-apple-darwin/release/bundle
+              # A release must carry the identity, not an ad-hoc signature.
+              codesign -d -r- "$bundle/macos/Vyuha.app" 2>&1 | grep -q "certificate leaf" || {
+                echo "::error::not signed with the release identity"
+                exit 1
+              }
+              lipo -archs "$bundle/macos/Vyuha.app/Contents/MacOS/"*
+              cp "$bundle/macos/Vyuha.app.tar.gz" "out/Vyuha_${version}_universal.app.tar.gz"
+              cp "$bundle/macos/Vyuha.app.tar.gz.sig" "out/Vyuha_${version}_universal.app.tar.gz.sig"
+              cp "$bundle"/dmg/*.dmg out/
+              ;;
+            Windows)
+              cp target/release/bundle/nsis/*-setup.exe target/release/bundle/nsis/*-setup.exe.sig out/
+              ;;
+            Linux)
+              cp target/release/bundle/appimage/*.AppImage target/release/bundle/appimage/*.AppImage.sig target/release/bundle/deb/*.deb out/
+              ;;
+          esac
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles-${{ runner.os }}
+          path: out
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: bundles-*
+          merge-multiple: true
+
+      - name: Write latest.json
+        run: bun Scripts/updater-manifest.ts out "$version" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          gh release create "v$version" out/* --target "$GITHUB_SHA" --title "Vyuha $version" --generate-notes "${flags[@]}"
