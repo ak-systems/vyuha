@@ -1,21 +1,22 @@
 name: release-app
 
-# Builds the cross-platform app (app/, crates/) for macOS, Windows and Linux and publishes it as release v<version>,
-# with the signed update files and the latest.json a running copy reads. The version is the workspace's in Cargo.toml.
+# Builds the app (app/, crates/) for macOS, Windows and Linux and publishes it as release v<version>, with the signed
+# update files and the latest.json a running copy reads, and the macOS .dmg the Homebrew cask (Casks/vyuha.rb)
+# downloads. The version is the workspace's in Cargo.toml.
 #
-# Started by hand, and a pre-release unless asked otherwise: the Swift app (release.yml, Casks/vyuha.rb) is still the
-# one people install. A pre-release is never "the latest release", so no installed copy is offered it.
+# Started by hand. Ask for a pre-release to try a build first: a pre-release is never "the latest release", so no
+# installed copy is offered it.
 #
 # Needs these secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (the updater's key, whose
-# public half is in app/src-tauri/tauri.conf.json), and SIGNING_P12 / SIGNING_P12_PASSWORD (the identity the Swift app
-# is signed with, so macOS keeps the Accessibility grant across the two).
+# public half is in app/src-tauri/tauri.conf.json), and SIGNING_P12 / SIGNING_P12_PASSWORD (the identity every macOS
+# release, the Swift app's included, is signed with, so macOS keeps the Accessibility grant across updates).
 on:
   workflow_dispatch:
     inputs:
       prerelease:
         description: Publish as a pre-release (installed copies are not offered it)
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read

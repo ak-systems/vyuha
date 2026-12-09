@@ -32,7 +32,7 @@ jobs:
       - name: Cask
         run: |
           ruby -c Casks/vyuha.rb
-          # The release workflow reads the version with this same expression.
+          # A plain x.y.z: the release's tag and file names, which the cask's URL spells, carry it.
           version="$(sed -n -E 's/^  version "(.*)"$/\1/p' Casks/vyuha.rb)"
           echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad cask version '$version'"; exit 1; }
 
