@@ -62,17 +62,20 @@ impl Sink for Snap {
     }
 }
 
-/// Desktop units are points on macOS and pixels elsewhere.
+/// Desktop units are points on macOS and pixels elsewhere. The size goes
+/// first: macOS resizes a window about its bottom-left corner, so a window
+/// placed and then made taller would reach above the area (the first drag
+/// drew every zone too high, while the overlay still had its initial size).
 fn place(window: &WebviewWindow, area: Rect) {
     #[cfg(target_os = "macos")]
     {
-        let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
         let _ = window.set_size(tauri::LogicalSize::new(area.width, area.height));
+        let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = window.set_position(tauri::PhysicalPosition::new(area.x as i32, area.y as i32));
         let _ = window.set_size(tauri::PhysicalSize::new(area.width as u32, area.height as u32));
+        let _ = window.set_position(tauri::PhysicalPosition::new(area.x as i32, area.y as i32));
     }
 }
 
