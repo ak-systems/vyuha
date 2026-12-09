@@ -37,3 +37,5 @@ getrandom = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+# Launch at Login as the app's own login item, as the Swift app has it (already in the lockfile, via auto-launch).
+smappservice-rs = "0.1"

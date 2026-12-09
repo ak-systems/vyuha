@@ -3,6 +3,7 @@
 //! this crate is the app around them: the tray menu, the zones drawn during
 //! a drag, the editor window, the account and its sync, and updates.
 mod account;
+mod login;
 mod snap;
 mod state;
 mod sync;
@@ -421,6 +422,7 @@ pub fn run() {
             });
             handle.manage(app.clone());
 
+            login::migrate(&handle); // before the menu shows the setting
             tray::create(&app)?;
             snap::create_overlay(&handle)?;
             app.note_screens();
