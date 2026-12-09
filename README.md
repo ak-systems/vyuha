@@ -1,6 +1,7 @@
 # Vyuha
 
-A macOS menu-bar app that snaps windows to a layout of zones you arrange.
+A menu-bar app for macOS, Windows and Linux that snaps windows to a layout of
+zones you arrange.
 *Vyuha* (व्यूह) is a formation: an arrangement of troops.
 
 Drag a window by its title bar and the zones of the layout in use appear on
@@ -67,8 +68,7 @@ choice, in `~/Library/Application Support/Vyuha/layouts.json`.
 The menu also has **Enabled** and **Launch at Login** switches, and shows the
 version. The app looks for a later release on GitHub when it starts and once a
 day; **Check for Updates…** looks now. When there is one, **Update to** *x*
-installs it with `brew upgrade --cask vyuha` and the app restarts into it (a
-copy not installed by Homebrew opens the release page instead).
+installs it and the app restarts into it.
 
 ## Account
 
@@ -113,44 +113,24 @@ open -a Vyuha
 
 Then grant Vyuha access under System Settings → Privacy & Security →
 Accessibility. It needs this to see drags and to move other apps' windows.
-`brew upgrade` updates it: the running app notices the new copy and restarts
-into it, and the grant carries over.
+The app updates itself (**Update to** in the menu), so `brew upgrade` leaves it
+alone, and the grant carries over.
 
 The app is self-signed, not notarized by Apple; the cask clears the quarantine
 flag so that Gatekeeper opens it. Releases are universal (Apple silicon and
 Intel) and need macOS 13 or later.
 
+Coming from the Swift app (0.10 and earlier): its **Update to** installs this
+one through Homebrew and restarts into it. The layouts, the sign-in, the
+Accessibility grant and Launch at Login carry over.
+
+On Windows and Linux, install from the [latest release](https://github.com/ak-systems/vyuha/releases/latest):
+the `-setup.exe`, the `.deb` or the `.AppImage`. They update themselves the
+same way.
+
 ## Develop
 
-Needs the Swift toolchain (Xcode or the Command Line Tools). The scripts call
-`swiftc` directly; `Package.swift` is there for editors and `swift build`.
-
-```sh
-Scripts/test.sh             # layout model checks
-Scripts/build-app.sh        # writes build/Vyuha.app
-Scripts/install.sh          # builds, replaces /Applications/Vyuha.app, launches
-Scripts/make-icon.sh        # redraws Resources/AppIcon.icns (committed)
-```
-
-A local build is ad-hoc signed, which macOS treats as a different app from the
-released one: it needs its own Accessibility grant, and takes over the
-released one's place in `/Applications`.
-
-## Release
-
-Raise `version` in `Casks/vyuha.rb` and merge that to `main`. The `release`
-workflow sees a version with no GitHub release, builds, signs with the
-identity in the `SIGNING_P12` and `SIGNING_P12_PASSWORD` secrets, and
-publishes release `v<version>`, which is what the cask downloads. Every
-release must be signed with the same identity, or macOS drops the
-Accessibility grant on upgrade; `Scripts/make-signing-cert.sh` makes a new one
-if it is ever lost.
-
-## The cross-platform app (in progress)
-
-The same app for macOS, Windows and Linux is being built beside the Swift one,
-which stays the released app until the new one has been used for real on each
-system. Nothing above changes until then.
+The app for macOS, Windows and Linux:
 
 | Where | What |
 | --- | --- |
@@ -182,21 +162,24 @@ What has been checked, and what has not:
 - The Rust and TypeScript engines give the Swift engine's results on the
   recorded fixture. The macOS backend reads the same displays the Swift app
   recorded.
-- The app builds and bundles on macOS, Windows and Linux in CI. **It has not
-  yet been used**: snapping a real window, the overlay, the tray, sign-in and
-  the updater are untested on every system.
+- The app builds and bundles on macOS, Windows and Linux in CI, and is in
+  use on macOS. On Windows and Linux it has not yet been used: snapping a real
+  window, the overlay, the tray and sign-in are untested there. The built-in
+  updater has not yet updated a real install on any system.
 - Windows: windows of programs run as administrator cannot be moved unless
   Vyuha is too. Linux: X11 only; under Wayland a program cannot see or move
   other programs' windows, and the app says so instead of snapping.
 
-### Releasing it
+## Release
 
-`release-app` (run by hand from the Actions tab) builds all three systems from
-the version in `Cargo.toml`, signs the update files, and publishes release
-`v<version>` with a `latest.json`. Installed copies look at the latest
-release's `latest.json` when they start and once a day, and install the update
-themselves. It publishes a pre-release unless told otherwise, and a
-pre-release is never offered to installed copies.
+Raise the version in `Cargo.toml` and merge that to `main`, then run
+`release-app` from the Actions tab. It builds all three systems, signs the
+update files, and publishes release `v<version>` with a `latest.json`.
+Installed copies look at the latest release's `latest.json` when they start
+and once a day, and install the update themselves. Then raise `version` in
+`Casks/vyuha.rb` to match, so a new Homebrew install starts from it. To try a
+build first, ask `release-app` for a pre-release: a pre-release is never
+offered to installed copies.
 
 Update files are signed with the updater's key: its public half is
 `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`, and the private
@@ -204,6 +187,26 @@ key and its password are the repository's `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Installed copies accept only
 updates signed with it, so if the key is lost they can no longer be updated
 (`bun run tauri signer generate` makes a new pair, for new installs only).
-The macOS build is signed with the same
-identity as the Swift app, so the Accessibility grant carries over. Windows
+Every macOS release is signed with the same
+identity, the one in the `SIGNING_P12` and `SIGNING_P12_PASSWORD` secrets
+(the Swift app's too), or macOS drops the Accessibility grant on update;
+`Scripts/make-signing-cert.sh` makes a new one if it is ever lost. Windows
 builds are not code-signed: SmartScreen warns on first run.
+
+## The Swift app
+
+The app was first written in Swift for macOS (`Sources/`) and released that
+way up to 0.10.0. It is kept here but no longer released. Building it needs
+the Swift toolchain (Xcode or the Command Line Tools). The scripts call
+`swiftc` directly; `Package.swift` is there for editors and `swift build`.
+
+```sh
+Scripts/test.sh             # layout model checks
+Scripts/build-app.sh        # writes build/Vyuha.app
+Scripts/install.sh          # builds, replaces /Applications/Vyuha.app, launches
+Scripts/make-icon.sh        # redraws Resources/AppIcon.icns (committed)
+```
+
+A local build is ad-hoc signed, which macOS treats as a different app from the
+released one: it needs its own Accessibility grant, and takes over the
+released one's place in `/Applications`.
