@@ -1,12 +1,11 @@
 //! The tray (menu-bar) icon and its menu: a layout for each connected
 //! display, the editor, the account, and the switches.
-use crate::{model, open_editor, update, App, Shared};
+use crate::{login, model, open_editor, update, App, Shared};
 use std::sync::atomic::Ordering;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, Wry};
-use tauri_plugin_autostart::ManagerExt;
 
 const TRAY: &str = "vyuha";
 /// Menu ids that carry a display and a layout: `assign␟<display>␟<layout or empty>`.
@@ -50,7 +49,7 @@ fn menu(app: &Shared) -> tauri::Result<Menu<Wry>> {
         .item(&plain("account", if signed_in { "Account (Syncing Layouts)\u{2026}" } else { "Account\u{2026}" }, true)?)
         .separator()
         .item(&check("enabled", "Enabled", app.enabled())?)
-        .item(&check("autostart", "Launch at Login", handle.autolaunch().is_enabled().unwrap_or(false))?)
+        .item(&check("autostart", "Launch at Login", login::is_enabled(handle))?)
         .separator()
         .item(&plain("version", &format!("Version {}", handle.package_info().version), false)?);
     let update = app.update.lock().unwrap().clone();
@@ -91,10 +90,8 @@ fn chosen(app: &App, id: &str) {
             settings.save(&app.dir);
         }
         "autostart" => {
-            let launcher = app.handle.autolaunch();
-            let result = if launcher.is_enabled().unwrap_or(false) { launcher.disable() } else { launcher.enable() };
-            if let Err(error) = result {
-                update::tell(app, "Could not change Launch at Login", &error.to_string());
+            if let Err(error) = login::set(&app.handle, !login::is_enabled(&app.handle)) {
+                update::tell(app, "Could not change Launch at Login", &error);
             }
         }
         "check" => update::check(app.clone(), true),
