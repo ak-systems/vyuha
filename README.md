@@ -36,6 +36,11 @@ layout, and one with none is shown as *Unassigned*: windows do not snap on it.
   Only that zone changes: its neighbours keep their size. A merged zone can
   also be split back **Into Cells**. With several zones selected the same
   menu has **Same Width** and **Same Height**, previewed the same way.
+- Remove a zone with the Delete key once it is selected, or with **Remove
+  Zone** in the right-click menu, which shows the result first. The rest
+  still fill the screen: a zone from edge to edge gives its room to all the
+  others, and any other is taken over by the zones along one of its sides.
+  Several can go at once; the last one stays.
 - Click a zone to select it; Command-click (or Shift-click) to select more.
   With two or more selected, **Same Width** or **Same Height**, under the
   drawing or in the right-click menu, holds them equal: they then resize

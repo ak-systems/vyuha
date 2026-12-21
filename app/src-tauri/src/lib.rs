@@ -312,7 +312,8 @@ pub fn open_editor(app: &Shared, page: &str) {
         return;
     }
     let url = WebviewUrl::App(format!("index.html#/{page}").into());
-    if let Ok(window) = WebviewWindowBuilder::new(handle, "editor", url).title("Vyuha").inner_size(1180.0, 800.0).min_inner_size(520.0, 480.0).build() {
+    // The page fills the window and never scrolls: no smaller than the editor needs (`.vy-fill` in ui/src/styles.css).
+    if let Ok(window) = WebviewWindowBuilder::new(handle, "editor", url).title("Vyuha").inner_size(1180.0, 800.0).min_inner_size(960.0, 700.0).build() {
         let _ = window.set_focus();
     }
     app.kick(Kick::Now); // changes made on another computer, before editing here

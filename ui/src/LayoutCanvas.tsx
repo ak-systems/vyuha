@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ASPECT_PRESETS, aspectObstacle, capitalised, groupOf, groups, ratioName, sameSizeObstacle, type SizeGroup } from "./engine/constraint-text";
 import {
-  aspectOf, canSetAspect, canSetSameSize, cellAt, isHeld, merge, moveDivider, release, sameSpan, sameZone, setAspect, setSameSize, sizeOn, split,
+  aspectOf, canSetAspect, canSetSameSize, cellAt, isHeld, merge, moveDivider, release, removeZones, sameSpan, sameZone, setAspect, setSameSize, sizeOn, split,
   splitIntoCells, unmet, zoneIndexAt, type Axis, type SplitDirection,
 } from "./engine/layout";
 import { edges, zoneRects, type Layout, type Rect, type Zone } from "./engine/library";
@@ -12,9 +12,10 @@ export type Action =
   | { kind: "aspect"; ratio: number }
   | { kind: "free" }
   | { kind: "split"; direction: SplitDirection }
-  | { kind: "cells" };
+  | { kind: "cells" }
+  | { kind: "remove" };
 
-/** The layout after an action, or null when it cannot be done. `zone` is the one split; `group` the ones held. */
+/** The layout after an action, or null when it cannot be done. `zone` is the one split; `group` the ones held or removed. */
 export function perform(l: Layout, action: Action, zone: Zone, group: Zone[]): Layout | null {
   switch (action.kind) {
     case "same": return canSetSameSize(l, group, action.axis) ? setSameSize(l, group, action.axis) : null;
@@ -22,6 +23,7 @@ export function perform(l: Layout, action: Action, zone: Zone, group: Zone[]): L
     case "free": return isHeld(l, group) ? release(l, group) : null;
     case "split": return split(l, zone, action.direction);
     case "cells": return zone.columnSpan * zone.rowSpan > 1 ? splitIntoCells(l, zone) : null;
+    case "remove": return removeZones(l, group);
   }
 }
 
@@ -31,6 +33,7 @@ function obstacle(l: Layout, action: Action, group: Zone[]): string {
     case "same": return capitalised(sameSizeObstacle(l, group, action.axis) ?? "already");
     case "aspect": return capitalised(aspectObstacle(l, action.ratio, group) ?? "");
     case "free": return "";
+    case "remove": return group.length >= l.zones.length ? "One zone must stay" : "No neighbour fits its place";
     default: return "No room";
   }
 }
@@ -110,14 +113,15 @@ function floatStyle(rects: Rect[]): { left: string; top: string; transform: stri
   const right = Math.max(...rects.map((r) => r.x + r.width));
   const top = Math.min(...rects.map((r) => r.y));
   const bottom = Math.max(...rects.map((r) => r.y + r.height));
-  const x = `clamp(175px, ${((left + right) / 2) * 100}%, calc(100% - 175px))`;
+  // Kept inside the drawing; centred on one too narrow to hold it (a portrait screen's).
+  const x = `clamp(min(50%, 190px), ${((left + right) / 2) * 100}%, max(50%, 100% - 190px))`;
   if (bottom <= 0.8) return { left: x, top: pct(bottom), transform: "translate(-50%, 4px)" };
   if (top >= 0.2) return { left: x, top: pct(top), transform: "translate(-50%, calc(-100% - 4px))" };
   return { left: x, top: pct(bottom), transform: "translate(-50%, calc(-100% - 12px))" };
 }
 
 /**
- * A scale drawing of the screen: zones to select, merge and split, and the lines between them to drag. Click a zone to
+ * A scale drawing of the screen: zones to select, merge, split and remove, and the lines between them to drag. Click a zone to
  * select it (Command or Shift adds), drag from one zone to another to merge them, right-click for the menu.
  */
 export function LayoutCanvas(props: LayoutCanvasProps) {
@@ -146,6 +150,14 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); };
+  }, [menu !== null]);
+  // It opens where there is room for it, as the system's menus do: moved left or up where it would pass the window's edge.
+  const menuBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const r = menuBox.current?.getBoundingClientRect();
+    if (!r) return;
+    const [right, below] = [Math.max(0, r.right + 8 - window.innerWidth), Math.max(0, r.bottom + 8 - window.innerHeight)];
+    if (right > 0 || below > 0) setMenu((m) => (m ? { ...m, x: m.x - right, y: m.y - below } : m));
   }, [menu !== null]);
 
   const shape = screen.width / Math.max(screen.height, 1);
@@ -217,6 +229,11 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
     setMenu({ zone, x: e.clientX - r.left, y: e.clientY - r.top, hovered: null });
   };
 
+  const act = (action: Action, zone: Zone, group: Zone[]) => {
+    props.edit((l) => perform(l, action, zone, group) ?? l);
+    // Zones are known by their place, which another may now have.
+    if (action.kind === "remove") props.onSelect([]);
+  };
   const menuGroup = menu && selected.some((z) => sameZone(z, menu.zone)) ? selected : menu ? [menu.zone] : [];
   const item = (action: Action, title: string) => {
     const possible = menu !== null && perform(layout, action, menu.zone, menuGroup) !== null;
@@ -229,7 +246,7 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
           if (!possible || !menu) return;
           const [zone, group] = [menu.zone, menuGroup];
           setMenu(null);
-          props.edit((l) => perform(l, action, zone, group) ?? l);
+          act(action, zone, group);
         }}>
         <span>{title}</span>
         {why && <span className="why">{why}</span>}
@@ -262,14 +279,14 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
     const possible = perform(layout, action, selected[0]!, selected) !== null;
     return (
       <button type="button" aria-label={label} title={possible ? label : `${label}: ${obstacle(layout, action, selected).toLowerCase() || "not possible"}`} disabled={!possible}
-        onClick={() => { const group = selected; props.edit((l) => perform(l, action, group[0]!, group) ?? l); }}>
+        onClick={() => act(action, selected[0]!, selected)}>
         {text}
       </button>
     );
   };
 
   return (
-    <div ref={root} className="vy-canvas" style={{ aspectRatio: String(shape), maxWidth: `calc(max(260px, 100vh - 330px) * ${shape})` }} onContextMenu={openMenu}>
+    <div ref={root} className="vy-canvas" style={{ aspectRatio: String(shape), maxWidth: `calc(max(var(--vy-drawing-min, 260px), var(--vy-drawing-height, 100vh - 330px)) * ${shape})` }} onContextMenu={openMenu}>
       {layout.zones.map((zone, index) => {
         const r = rects[index]!;
         const size = sizeOn(layout, zone, screen.width, screen.height);
@@ -315,11 +332,12 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
           <AspectSelect layout={layout} group={selected} label="Aspect ratio of the selected zones"
             onPick={(ratio) => { const group = selected; props.edit((l) => (ratio === null || canSetAspect(l, ratio, group) ? setAspect(l, ratio, group) ?? l : l)); }} />
           {isHeld(layout, selected) && quick({ kind: "free" }, "Release", "Remove Constraints")}
+          {quick({ kind: "remove" }, "Remove", selected.length === 1 ? "Remove Zone" : "Remove Zones")}
         </div>
       )}
       {menu && (
-        <div className="vy-menu" role="menu" aria-label={`Zone ${layout.zones.findIndex((z) => sameZone(z, menu.zone)) + 1}`}
-          style={{ left: `min(${menu.x + 6}px, calc(100% - 300px))`, top: `min(${menu.y + 6}px, calc(100% - 40px))` }}
+        <div ref={menuBox} className="vy-menu" role="menu" aria-label={`Zone ${layout.zones.findIndex((z) => sameZone(z, menu.zone)) + 1}`}
+          style={{ left: menu.x + 6, top: menu.y + 6 }}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
           {menuGroup.length >= 2 && item({ kind: "same", axis: "width" }, "Same Width")}
           {menuGroup.length >= 2 && item({ kind: "same", axis: "height" }, "Same Height")}
@@ -329,6 +347,8 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
           {item({ kind: "split", direction: "leftAndRight" }, "Split Left and Right")}
           {item({ kind: "split", direction: "topAndBottom" }, "Split Top and Bottom")}
           {menu.zone.columnSpan * menu.zone.rowSpan > 1 && item({ kind: "cells" }, "Split Into Cells")}
+          <hr />
+          {item({ kind: "remove" }, menuGroup.length === 1 ? "Remove Zone" : "Remove Zones")}
         </div>
       )}
     </div>

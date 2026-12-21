@@ -2,7 +2,8 @@
  * Editing one layout, as the Vyuha app does it: a port of `Layout`'s editing and solving in the app's
  * Sources/VyuhaCore/Layout.swift, operation for operation, so the page and the app arrange the same tracks from the same
  * gesture (`layout.parity.test.ts` replays the app's own answers). Plain data in, plain data out: every change returns a
- * new layout (or null where the app's returns false) and keeps fields this file does not know.
+ * new layout (or null where the app's returns false) and keeps fields this file does not know. `removeZones` is this
+ * file's own: layouts are edited only here now, and what it returns is an ordinary layout to every version of the app.
  *
  * Everything is solved on the interior track boundaries: the columns' x1..xn-1 followed by the rows'. "Same size" is a
  * linear equation in one axis's boundaries and a shape is one across both; a change is the smallest move of the
@@ -362,6 +363,104 @@ export function splitIntoCells(l: Layout, zone: Zone): Layout {
     for (let column = zone.column; column < zone.column + zone.columnSpan; column++) zones.push({ column, row, columnSpan: 1, rowSpan: 1 });
   }
   return pruned({ ...l, zones: sorted(zones) });
+}
+
+// ── Removing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const endOf = (s: Span): number => s.start + s.length;
+const within = (inner: Span, outer: Span): boolean => inner.start >= outer.start && endOf(inner) <= endOf(outer);
+const overlap = (a: Span, b: Span): boolean => a.start < endOf(b) && b.start < endOf(a);
+
+/** The layout on new tracks along one axis: `edge` gives each old boundary's new number. What is left with no track is for `pruned`. */
+function renumbered(l: Layout, axis: Axis, tracks: number[], edge: (old: number) => number): Layout {
+  const moved = (s: Span): Span => ({ start: edge(s.start), length: edge(endOf(s)) - edge(s.start) });
+  const placed = (z: Zone): Zone => withSpan(z, moved(spanOf(z, axis)), axis);
+  return withTracks({
+    ...l,
+    zones: l.zones.map(placed),
+    constraints: l.constraints.map((c) => (c.axis === axis ? { ...c, a: moved(c.a), b: moved(c.b) } : c)),
+    aspects: l.aspects.map((a) => ({ ...a, zone: placed(a.zone) })),
+  }, tracks, axis);
+}
+
+/** Without the zone and its tracks along `axis`; the other tracks share the room in proportion. null when another zone has no other track. */
+function closedUp(l: Layout, zone: Zone, others: Zone[], axis: Axis): Layout | null {
+  const gone = spanOf(zone, axis);
+  if (others.some((z) => within(spanOf(z, axis), gone))) return null;
+  const tracks = tracksOf(l, axis).filter((_, i) => i < gone.start || i >= endOf(gone));
+  return settle(renumbered({ ...l, zones: others }, axis, normalised(tracks), (e) => (e <= gone.start ? e : Math.max(gone.start, e - gone.length))), axis);
+}
+
+/** Without the zone, the zones along one of its sides grown over it; null when on every side one reaches past its corners. */
+function grownOver(l: Layout, zone: Zone, others: Zone[]): Layout | null {
+  const [xs, ys] = [edges(l.columns), edges(l.rows)];
+  const width = (z: Zone) => (xs[z.column + z.columnSpan]! - xs[z.column]!) * l.screenAspect;
+  const height = (z: Zone) => ys[z.row + z.rowSpan]! - ys[z.row]!;
+  let best: { axis: Axis; beside: Zone[]; order: number[] } | null = null;
+  for (const axis of ["height", "width"] as const) {
+    const [gone, along] = [spanOf(zone, axis), axis === "width" ? "height" as const : "width" as const];
+    for (const before of [true, false]) {
+      const beside = others.filter((z) => {
+        const s = spanOf(z, axis);
+        return (before ? endOf(s) === gone.start : s.start === endOf(gone)) && overlap(spanOf(z, along), spanOf(zone, along));
+      });
+      if (beside.length === 0 || !beside.every((z) => within(spanOf(z, along), spanOf(zone, along)))) continue;
+      // The side that changes the fewest zones, then the zone's longer side as seen on the screen, then the zones with
+      // the least room of their own (half of a split zone goes back to its other half).
+      const order = [beside.length, -(axis === "width" ? height(zone) : width(zone)), sum(beside.map((z) => width(z) * height(z)))];
+      const differs = best ? order.findIndex((v, i) => Math.abs(v - best!.order[i]!) > 1e-9) : 0;
+      if (!best || (differs >= 0 && order[differs]! < best.order[differs]!)) best = { axis, beside, order };
+    }
+  }
+  if (!best) return null;
+  const { axis, beside } = best;
+  const gone = spanOf(zone, axis);
+  let next: Layout = {
+    ...l,
+    zones: others.map((z) => {
+      const s = spanOf(z, axis);
+      return beside.includes(z) ? withSpan(z, { start: Math.min(s.start, gone.start), length: s.length + gone.length }, axis) : z;
+    }),
+  };
+  next = pruned(next);
+  // A boundary that only the zone needed goes with it, so splitting a zone and removing a half leaves what was there.
+  for (let e = endOf(gone); e >= gone.start; e--) {
+    const tracks = tracksOf(next, axis);
+    if (e <= 0 || e >= tracks.length || next.zones.some((z) => spanOf(z, axis).start === e || endOf(spanOf(z, axis)) === e)) continue;
+    next = renumbered(next, axis, [...tracks.slice(0, e - 1), tracks[e - 1]! + tracks[e]!, ...tracks.slice(e + 1)], (old) => (old < e ? old : old - 1));
+  }
+  return next;
+}
+
+/** The layout without one zone, the others in the order they were; null when it is the last, or nothing can take its place. */
+function without(l: Layout, index: number): Layout | null {
+  const zone = l.zones[index]!;
+  const others = l.zones.filter((_, i) => i !== index);
+  if (others.length === 0) return null;
+  // A zone from edge to edge of the screen: everything beside it shares its room.
+  if (zone.rowSpan === l.rows.length) return closedUp(l, zone, others, "width");
+  if (zone.columnSpan === l.columns.length) return closedUp(l, zone, others, "height");
+  return grownOver(l, zone, others) ?? closedUp(l, zone, others, "width") ?? closedUp(l, zone, others, "height");
+}
+
+/**
+ * Removes zones; what is left still fills the screen. A zone that reaches from edge to edge gives its room to all the
+ * others in proportion; any other is grown over by the zones along one of its sides, and the rest stay as they are.
+ * null when no zone would be left, or (rare: every neighbour reaches past its corners) nothing can take a zone's place.
+ */
+export function removeZones(l: Layout, group: Zone[]): Layout | null {
+  let going = l.zones.flatMap((z, i) => (has(group, z) ? [i] : []));
+  if (going.length === 0 || going.length === l.zones.length) return null;
+  let left = l;
+  while (going.length > 0) {
+    let next: Layout | null = null;
+    // One that cannot go yet may once another has.
+    const index = going.find((i) => (next = without(left, i)) !== null);
+    if (index === undefined || next === null) return null;
+    left = next;
+    going = going.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i));
+  }
+  return { ...left, zones: sorted(left.zones) };
 }
 
 // ── Constraints ──────────────────────────────────────────────────────────────────────────────────────────────────────

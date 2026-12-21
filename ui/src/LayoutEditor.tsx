@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import { aspectObstacle, describe, notes, parseRatio, ratioName } from "./engine/constraint-text";
 import { canSetSameSize, fitted, isHeld, MAX_COLUMNS, MAX_ROWS, recommended, sameArrangement, sameZone, setAspect, setTrackCount, unmet } from "./engine/layout";
 import { addLayout, assign, history, layoutFor, rename, replaceLayout, unassign, type Layout, type Library, type Monitor, type Zone } from "./engine/library";
@@ -40,6 +40,12 @@ export interface LayoutEditorProps {
    * every monitor on record, from every computer (the web page). Ids not on record yet are skipped.
    */
   monitorIds?: readonly string[];
+  /**
+   * The editor fills its parent, a flex column of a set height, and nothing in it scrolls the page: the drawing takes
+   * the room there is, beside an inspector of the full height (the app's window). It needs about 960 by 640. Absent,
+   * the editor is as tall as its content and the page scrolls (the web page).
+   */
+  fill?: boolean;
 }
 
 /** The monitors on record that `ids` names, in its order; all of them without it. */
@@ -106,6 +112,25 @@ export function LayoutEditor(props: LayoutEditorProps) {
     return JSON.stringify(next) === JSON.stringify(current) ? lib : replaceLayout(lib, next);
   }, SAVE_AFTER_MS, run ?? null);
   const act = (action: Action, zone: Zone) => edit((l) => perform(l, action, zone, group) ?? l);
+  const removable = perform(layout, { kind: "remove" }, group[0]!, group) !== null;
+  const removeSelected = () => {
+    act({ kind: "remove" }, group[0]!);
+    setChosen([]); // zones are known by their place, which another may now have
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "Delete" && e.key !== "Backspace") || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !removable) return;
+      e.preventDefault();
+      removeSelected();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  });
+
+  // Filling its parent the strip shows no scroll bar: the layout on screen is brought into view, and an ordinary wheel moves it too.
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => { if (props.fill) strip.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [props.fill, props.layoutId, library.layouts.length]);
+  const turnWheel = (e: WheelEvent<HTMLElement>) => { if (props.fill && Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; };
 
   const suggestions = useMemo(
     () => recommended(screen.width, screen.height).filter((s) => !library.layouts.some((l) => sameArrangement(l, s))),
@@ -136,7 +161,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
   );
 
   return (
-    <div className="vy-root vy-editor">
+    <div className={props.fill ? "vy-root vy-editor vy-fill" : "vy-root vy-editor"}>
       <div className="vy-head">
         {nav.home !== "" && <Anchor href={nav.home} className="vy-back" onGo={nav.go}>← {props.homeLabel ?? "Layouts"}</Anchor>}
         <h1>{saved.name}</h1>
@@ -145,7 +170,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
         <button type="button" title="Redo (⇧⌘Z)" disabled={!onRedo} onClick={() => onRedo?.()}>Redo</button>
       </div>
 
-      <nav className="vy-strip" aria-label="Layouts">
+      <nav ref={strip} className="vy-strip" aria-label="Layouts" onWheel={turnWheel}>
         {library.layouts.map((l) => (
           <Anchor key={l.id} href={nav.href(l.id, monitor?.id)} className="vy-tile" active={l.id === saved.id} onGo={nav.go}>
             <LayoutPreview layout={l} aspect={aspect} label={`${l.name}: ${l.zones.length} zones`} />
@@ -181,13 +206,15 @@ export function LayoutEditor(props: LayoutEditorProps) {
 
       <div className="vy-edit">
         <div className="vy-stage">
-          <LayoutCanvas layout={layout} screen={screen} selected={group} onSelect={setChosen} edit={edit} />
+          <div className="vy-drawing">
+            <LayoutCanvas layout={layout} screen={screen} selected={group} onSelect={setChosen} edit={edit} />
+          </div>
           {broken.length > 0 && (
             <Notice>
               On {monitor?.name ?? "this screen"} these cannot all hold: {broken.map((c) => describe(c, layout)).join(", ")}. The layout is shown, and used there, without them.
             </Notice>
           )}
-          <p className="meta">Drag a line to resize. Drag from one zone to another to merge them. Click a zone to select it, Command- or Shift-click for more; right-click for everything a zone can do.</p>
+          <p className="meta">Drag a line to resize. Drag from one zone to another to merge them. Click a zone to select it, Command- or Shift-click for more; Delete removes it, and its neighbours fill the space; right-click for everything a zone can do.</p>
         </div>
 
         <aside className="vy-inspector" aria-label="Inspector">
@@ -220,7 +247,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
           <section>
             <h2>{group.length === 0 ? "Zones" : group.length === 1 ? `Zone ${numbers}` : `Zones ${numbers}`}</h2>
             {group.length === 0
-              ? <p className="meta">Select zones in the drawing to keep them the same width or height, hold them to an aspect ratio, or split one.</p>
+              ? <p className="meta">Select zones in the drawing to keep them the same width or height, hold them to an aspect ratio, split one, or remove them.</p>
               : (
                 <div className="vy-constraints" role="group" aria-label="Selected zones">
                   <div className="vy-pair">
@@ -235,12 +262,13 @@ export function LayoutEditor(props: LayoutEditorProps) {
                   </div>
                   {one && (
                     <div className="vy-pair">
-                      <button type="button" disabled={perform(layout, { kind: "split", direction: "leftAndRight" }, one, group) === null} onClick={() => act({ kind: "split", direction: "leftAndRight" }, one)}>Split Left and Right</button>
-                      <button type="button" disabled={perform(layout, { kind: "split", direction: "topAndBottom" }, one, group) === null} onClick={() => act({ kind: "split", direction: "topAndBottom" }, one)}>Split Top and Bottom</button>
+                      <button type="button" disabled={perform(layout, { kind: "split", direction: "leftAndRight" }, one, group) === null} onClick={() => act({ kind: "split", direction: "leftAndRight" }, one)} title="Split Left and Right">Split Left/Right</button>
+                      <button type="button" disabled={perform(layout, { kind: "split", direction: "topAndBottom" }, one, group) === null} onClick={() => act({ kind: "split", direction: "topAndBottom" }, one)} title="Split Top and Bottom">Split Top/Bottom</button>
                       {one.columnSpan * one.rowSpan > 1 && <button type="button" onClick={() => act({ kind: "cells" }, one)}>Split Into Cells</button>}
                     </div>
                   )}
                   <button type="button" disabled={!isHeld(layout, group)} onClick={() => act({ kind: "free" }, group[0]!)}>Remove Constraints</button>
+                  <button type="button" disabled={!removable} onClick={removeSelected}>{one ? "Remove Zone" : "Remove Zones"}</button>
                   {barNotes.length > 0 && <Notice inline live>{barNotes.join("  ·  ")}</Notice>}
                 </div>
               )}
