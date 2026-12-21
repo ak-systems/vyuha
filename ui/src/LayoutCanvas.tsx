@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ASPECT_PRESETS, aspectObstacle, capitalised, groupOf, groups, ratioName, sameSizeObstacle, type SizeGroup } from "./engine/constraint-text";
 import {
   aspectOf, canSetAspect, canSetSameSize, cellAt, isHeld, merge, moveDivider, release, removeZones, sameSpan, sameZone, setAspect, setSameSize, sizeOn, split,
@@ -113,7 +113,8 @@ function floatStyle(rects: Rect[]): { left: string; top: string; transform: stri
   const right = Math.max(...rects.map((r) => r.x + r.width));
   const top = Math.min(...rects.map((r) => r.y));
   const bottom = Math.max(...rects.map((r) => r.y + r.height));
-  const x = `clamp(175px, ${((left + right) / 2) * 100}%, calc(100% - 175px))`;
+  // Kept inside the drawing; centred on one too narrow to hold it (a portrait screen's).
+  const x = `clamp(min(50%, 190px), ${((left + right) / 2) * 100}%, max(50%, 100% - 190px))`;
   if (bottom <= 0.8) return { left: x, top: pct(bottom), transform: "translate(-50%, 4px)" };
   if (top >= 0.2) return { left: x, top: pct(top), transform: "translate(-50%, calc(-100% - 4px))" };
   return { left: x, top: pct(bottom), transform: "translate(-50%, calc(-100% - 12px))" };
@@ -149,6 +150,14 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); };
+  }, [menu !== null]);
+  // It opens where there is room for it, as the system's menus do: moved left or up where it would pass the window's edge.
+  const menuBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const r = menuBox.current?.getBoundingClientRect();
+    if (!r) return;
+    const [right, below] = [Math.max(0, r.right + 8 - window.innerWidth), Math.max(0, r.bottom + 8 - window.innerHeight)];
+    if (right > 0 || below > 0) setMenu((m) => (m ? { ...m, x: m.x - right, y: m.y - below } : m));
   }, [menu !== null]);
 
   const shape = screen.width / Math.max(screen.height, 1);
@@ -277,7 +286,7 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
   };
 
   return (
-    <div ref={root} className="vy-canvas" style={{ aspectRatio: String(shape), maxWidth: `calc(max(260px, 100vh - 330px) * ${shape})` }} onContextMenu={openMenu}>
+    <div ref={root} className="vy-canvas" style={{ aspectRatio: String(shape), maxWidth: `calc(max(var(--vy-drawing-min, 260px), var(--vy-drawing-height, 100vh - 330px)) * ${shape})` }} onContextMenu={openMenu}>
       {layout.zones.map((zone, index) => {
         const r = rects[index]!;
         const size = sizeOn(layout, zone, screen.width, screen.height);
@@ -327,8 +336,8 @@ export function LayoutCanvas(props: LayoutCanvasProps) {
         </div>
       )}
       {menu && (
-        <div className="vy-menu" role="menu" aria-label={`Zone ${layout.zones.findIndex((z) => sameZone(z, menu.zone)) + 1}`}
-          style={{ left: `min(${menu.x + 6}px, calc(100% - 300px))`, top: `min(${menu.y + 6}px, calc(100% - 40px))` }}
+        <div ref={menuBox} className="vy-menu" role="menu" aria-label={`Zone ${layout.zones.findIndex((z) => sameZone(z, menu.zone)) + 1}`}
+          style={{ left: menu.x + 6, top: menu.y + 6 }}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
           {menuGroup.length >= 2 && item({ kind: "same", axis: "width" }, "Same Width")}
           {menuGroup.length >= 2 && item({ kind: "same", axis: "height" }, "Same Height")}

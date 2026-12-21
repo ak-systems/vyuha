@@ -46,6 +46,7 @@ import "vyuha-ui/styles.css";
 | `onUndo`, `onRedo` | `(() => void) \| null` | `null` disables the button. Also bound to ⌘Z and ⇧⌘Z (Ctrl on other systems) outside text fields. |
 | `nav` | `EditorNav` | The host's addresses, below. |
 | `homeLabel` | `string?` | The text of the link back, default `"Layouts"`. |
+| `fill` | `boolean?` | Fill the parent (a flex column of a set height, at least about 960 × 640) with no page scroll and no scroll bars: the drawing takes the room there is. For a window of its own; without it the editor is as tall as its content. |
 
 ```ts
 interface EditorNav {

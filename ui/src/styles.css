@@ -147,7 +147,7 @@
 .vy-used legend { color: var(--vy-muted); font-size: var(--vy-fs-xs); padding: 0 4px; }
 .vy-used label { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .vy-constraints { display: flex; flex-direction: column; gap: 8px; }
-.vy-constraints button { justify-content: center; }
+.vy-constraints button { justify-content: center; padding-inline: 4px; }
 .vy-pair { display: flex; flex-wrap: wrap; gap: 6px; }
 .vy-pair > * { flex: 1 1 110px; min-width: 0; }
 .vy-pair > input.vy-ratio { flex: 0 0 64px; }
@@ -155,6 +155,30 @@
   .vy-edit { grid-template-columns: minmax(0, 1fr); }
   .vy-inspector { position: static; }
 }
+
+/*
+ * Filling its parent (the app's window) instead of growing with its content: the drawing takes the height that is left,
+ * and the inspector the whole height beside everything else. Nothing shows a scroll bar; the strip of layouts, and an
+ * inspector with more monitors than fit, still scroll.
+ */
+.vy-editor.vy-fill {
+  flex: 1; min-height: 0; display: grid; gap: 0 var(--vy-gutter);
+  grid-template: auto auto auto auto minmax(0, 1fr) / minmax(0, 1fr) 280px;
+}
+.vy-fill > * { grid-column: 1; min-width: 0; }
+.vy-fill > .vy-head { grid-row: 1; }
+.vy-fill > .vy-strip { grid-row: 2; }
+.vy-fill > :is(.vy-tabs, p) { grid-row: 3; }
+.vy-fill > .vy-bar { grid-row: 4; }
+.vy-fill > .vy-edit { display: contents; }
+.vy-fill .vy-stage { grid-area: 5 / 1; display: flex; flex-direction: column; min-height: 0; }
+.vy-fill .vy-inspector { grid-area: 1 / 2 / -1; position: static; min-height: 0; overflow-y: auto; }
+.vy-fill .vy-drawing { flex: 1; min-height: 0; container-type: size; --vy-drawing-min: 0px; --vy-drawing-height: 100cqh; }
+.vy-fill .vy-canvas { margin-bottom: 0; }
+.vy-fill .vy-stage > p { margin: 10px 0 0; }
+.vy-fill .vy-strip { padding-bottom: 2px; }
+.vy-fill :is(.vy-strip, .vy-inspector) { scrollbar-width: none; overscroll-behavior: contain; }
+.vy-fill :is(.vy-strip, .vy-inspector)::-webkit-scrollbar { display: none; }
 
 .vy-canvas { position: relative; width: 100%; margin: 0 auto 10px; border-radius: var(--vy-radius); background: var(--vy-bg); border: 1px solid var(--vy-border); user-select: none; -webkit-user-select: none; }
 .vy-zone {
@@ -194,7 +218,7 @@
 .vy-would { position: absolute; z-index: 2; pointer-events: none; }
 .vy-would::after { content: ""; position: absolute; inset: var(--vy-gap); border: 3px dashed var(--vy-accent); border-radius: var(--vy-radius-sm); background: color-mix(in srgb, var(--vy-accent) 28%, transparent); }
 
-.vy-menu { position: absolute; z-index: var(--vy-z-popover); width: 300px; max-width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); box-shadow: var(--vy-shadow); }
+.vy-menu { position: absolute; z-index: var(--vy-z-popover); width: 300px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--vy-border); border-radius: var(--vy-radius); background: var(--vy-panel); box-shadow: var(--vy-shadow); }
 .vy-menu hr { width: 100%; margin: 3px 0; border: 0; border-top: 1px solid var(--vy-border); }
 .vy-menu-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; text-align: left; border-radius: var(--vy-radius-sm); }
 .vy-menu-row .why { color: var(--vy-muted); font-size: var(--vy-fs-2xs); overflow: hidden; text-overflow: ellipsis; }

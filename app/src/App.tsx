@@ -129,7 +129,7 @@ export function App(props: { host: Host }) {
   };
 
   return (
-    <main className="vy-root app">
+    <main className="vy-root app" onContextMenu={(e) => { if (!(e.target as Element).closest("input")) e.preventDefault(); }}>
       <nav className="app-bar" aria-label="Vyuha">
         <a href="#/" aria-current={route.page === "layout" ? "page" : undefined} onClick={(e) => { e.preventDefault(); go("#/"); }}>Layouts</a>
         <a href={ACCOUNT} aria-current={route.page === "account" ? "page" : undefined} onClick={(e) => { e.preventDefault(); go(ACCOUNT); }}>
@@ -159,7 +159,7 @@ export function App(props: { host: Host }) {
       {route.page === "layout" && library && layout && stray === null && (
         <LayoutEditor library={library} layoutId={layout.id} monitorId={route.monitorId} unsaved={unsaved} apply={apply} onNew={onNew}
           onUndo={steps.back > 0 ? () => step("back") : null} onRedo={steps.forward > 0 ? () => step("forward") : null}
-          nav={{ home: "", href: layoutHref, go }} monitorIds={snapshot?.screens.map((s) => s.id) ?? []} />
+          nav={{ home: "", href: layoutHref, go }} monitorIds={snapshot?.screens.map((s) => s.id) ?? []} fill />
       )}
     </main>
   );
