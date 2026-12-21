@@ -16,7 +16,7 @@ bun add github:ak-systems/vyuha#<ref>
 | Import | What |
 | --- | --- |
 | `vyuha-ui` | `LayoutEditor`, `SAVE_AFTER_MS`, `LayoutCanvas`, `AspectSelect`, `perform`, `LayoutPreview`; types `LayoutEditorProps`, `EditorNav`, `LayoutCanvasProps`, `Action`, `Screen`, `LayoutPreviewProps` |
-| `vyuha-ui/engine` | The library as the app stores it (`Library`, `Layout`, `Monitor`, `Zone`, `readLibrary`, `toDocument`, `addLayout`, `assign`, …), the editing engine (`moveDivider`, `merge`, `split`, `setSameSize`, `setAspect`, `fitted`, `recommended`, …) and the wording of constraints (`describe`, `notes`, `parseRatio`, …). Plain data in, plain data out; no React. |
+| `vyuha-ui/engine` | The library as the app stores it (`Library`, `Layout`, `Monitor`, `Zone`, `readLibrary`, `toDocument`, `addLayout`, `assign`, …), the editing engine (`moveDivider`, `merge`, `split`, `removeZones`, `setSameSize`, `setAspect`, `fitted`, `recommended`, …) and the wording of constraints (`describe`, `notes`, `parseRatio`, …). Plain data in, plain data out; no React. |
 | `vyuha-ui/styles.css` | The editor's styles. Import it once. |
 
 ## `LayoutEditor`
@@ -119,4 +119,5 @@ TYPECHECK=0 bun test    # without the type check, for a tight loop
 
 `ui/src/engine/layout.parity.test.ts` replays `fixtures/layout-parity.json`: seeded random edits and what the app's
 Swift engine answered to each (tracks to 1e-12, zones and constraints exactly). After the engine changes, port the
-change and record the fixture again.
+change and record the fixture again. `removeZones` is the editor's own, with no counterpart in Swift or Rust
+(`remove.test.ts`): what it returns is an ordinary layout.

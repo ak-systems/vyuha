@@ -141,3 +141,49 @@ test("a suggested layout is added and opened; New layout, Undo and its shortcut 
   const redo = [...root.querySelectorAll("button")].find((b) => b.textContent === "Redo")!;
   expect(redo.disabled).toBe(true);
 });
+
+test("a selected zone is removed by the Delete key, the inspector, the quick actions or the menu, and nothing stays selected", async () => {
+  const button = (root: Element, within: string, name: string) => [...root.querySelectorAll<HTMLButtonElement>(`${within} button`)].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
+  const zones = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>(".vy-zone")];
+  const pressed = (root: Element) => zones(root).filter((z) => z.getAttribute("aria-pressed") === "true").length;
+  const ways: Record<string, (root: Element) => Promise<unknown>> = {
+    Delete: () => keydown(document.body, "Delete"),
+    Backspace: () => keydown(document.body, "Backspace"),
+    inspector: (root) => click(button(root, ".vy-inspector", "Remove Zone")),
+    "quick actions": (root) => click(button(root, ".vy-float", "Remove Zone")),
+    menu: async (root) => {
+      zones(root)[1]!.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }) as Event);
+      await until(() => root.querySelector(".vy-menu") !== null, "the menu");
+      await click(button(root, ".vy-menu", "Remove Zone"));
+    },
+  };
+  for (const [way, remove] of Object.entries(ways)) {
+    const { root, applied, props } = await opened();
+    await click(zones(root)[1]!);
+    await until(() => pressed(root) === 1, `a zone selected (${way})`);
+    await remove(root);
+    expect({ way, asked: applied.length }).toEqual({ way, asked: 1 });
+    const changed = applied[0]!.change(props.library).layouts[0]!;
+    expect({ way, zones: changed.zones.length }).toEqual({ way, zones: 5 });
+    await until(() => pressed(root) === 0, `nothing selected (${way})`);
+    await unmountAll();
+  }
+});
+
+test("Delete leaves the layout alone with nothing selected, while typing, with a modifier, or on the last zone", async () => {
+  const { root, applied } = await opened();
+  await keydown(document.body, "Delete");
+  await click(root.querySelectorAll(".vy-zone")[0]!);
+  await keydown(root.querySelector('input[aria-label="Layout name"]')!, "Backspace");
+  await keydown(document.body, "Backspace", { metaKey: true });
+  expect(applied).toEqual([]);
+  await unmountAll();
+  const one = { ...HALVES, columns: [1], zones: [HALVES.zones[0]!] };
+  const last = await opened({ library: { ...library(), layouts: [one] }, layoutId: one.id });
+  await click(last.root.querySelector(".vy-zone")!);
+  await keydown(document.body, "Delete");
+  expect(last.applied).toEqual([]);
+  const quick = last.root.querySelector<HTMLButtonElement>('.vy-float button[aria-label="Remove Zone"]')!;
+  expect(quick.disabled).toBe(true);
+  expect(quick.title).toBe("Remove Zone: one zone must stay");
+});

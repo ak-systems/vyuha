@@ -106,6 +106,20 @@ export function LayoutEditor(props: LayoutEditorProps) {
     return JSON.stringify(next) === JSON.stringify(current) ? lib : replaceLayout(lib, next);
   }, SAVE_AFTER_MS, run ?? null);
   const act = (action: Action, zone: Zone) => edit((l) => perform(l, action, zone, group) ?? l);
+  const removable = perform(layout, { kind: "remove" }, group[0]!, group) !== null;
+  const removeSelected = () => {
+    act({ kind: "remove" }, group[0]!);
+    setChosen([]); // zones are known by their place, which another may now have
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "Delete" && e.key !== "Backspace") || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !removable) return;
+      e.preventDefault();
+      removeSelected();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  });
 
   const suggestions = useMemo(
     () => recommended(screen.width, screen.height).filter((s) => !library.layouts.some((l) => sameArrangement(l, s))),
@@ -187,7 +201,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
               On {monitor?.name ?? "this screen"} these cannot all hold: {broken.map((c) => describe(c, layout)).join(", ")}. The layout is shown, and used there, without them.
             </Notice>
           )}
-          <p className="meta">Drag a line to resize. Drag from one zone to another to merge them. Click a zone to select it, Command- or Shift-click for more; right-click for everything a zone can do.</p>
+          <p className="meta">Drag a line to resize. Drag from one zone to another to merge them. Click a zone to select it, Command- or Shift-click for more; Delete removes it, and its neighbours fill the space; right-click for everything a zone can do.</p>
         </div>
 
         <aside className="vy-inspector" aria-label="Inspector">
@@ -220,7 +234,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
           <section>
             <h2>{group.length === 0 ? "Zones" : group.length === 1 ? `Zone ${numbers}` : `Zones ${numbers}`}</h2>
             {group.length === 0
-              ? <p className="meta">Select zones in the drawing to keep them the same width or height, hold them to an aspect ratio, or split one.</p>
+              ? <p className="meta">Select zones in the drawing to keep them the same width or height, hold them to an aspect ratio, split one, or remove them.</p>
               : (
                 <div className="vy-constraints" role="group" aria-label="Selected zones">
                   <div className="vy-pair">
@@ -241,6 +255,7 @@ export function LayoutEditor(props: LayoutEditorProps) {
                     </div>
                   )}
                   <button type="button" disabled={!isHeld(layout, group)} onClick={() => act({ kind: "free" }, group[0]!)}>Remove Constraints</button>
+                  <button type="button" disabled={!removable} onClick={removeSelected}>{one ? "Remove Zone" : "Remove Zones"}</button>
                   {barNotes.length > 0 && <Notice inline live>{barNotes.join("  ·  ")}</Notice>}
                 </div>
               )}
