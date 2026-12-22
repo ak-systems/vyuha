@@ -4,30 +4,34 @@ name: release-app
 # update files and the latest.json a running copy reads, and the macOS .dmg the Homebrew cask (Casks/vyuha.rb)
 # downloads. The version is the workspace's in Cargo.toml.
 #
-# Started by hand. Ask for a pre-release to try a build first: a pre-release is never "the latest release", so no
-# installed copy is offered it.
+# Every merge to main starts it, and it releases when the version there has no release yet: raising the version in a
+# pull request is what releases it, and a release that failed is tried again by a re-run or the next merge. A merge
+# also tags the editor package (package.json) when its version is new, and opens the Homebrew pull request. Started
+# by hand it always makes a pre-release, to try a branch's build first: a pre-release is never "the latest release",
+# so no installed copy is offered it.
 #
 # Needs these secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (the updater's key, whose
 # public half is in app/src-tauri/tauri.conf.json), and SIGNING_P12 / SIGNING_P12_PASSWORD (the identity every macOS
 # release, the Swift app's included, is signed with, so macOS keeps the Accessibility grant across updates).
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      prerelease:
-        description: Publish as a pre-release (installed copies are not offered it)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-concurrency: release-app
+# Every run waits its turn: by default a newer waiting run would cancel an older one, and with it a release.
+concurrency:
+  group: release-app
+  queue: max
 
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
+      release: ${{ steps.read.outputs.release }}
     steps:
       - uses: actions/checkout@v7
       - name: Read the version
@@ -37,7 +41,14 @@ jobs:
         run: |
           version="$(sed -n -E 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml | head -n 1)"
           [ -n "$version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
-          if gh release view "v$version" > /dev/null 2>&1; then
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          prerelease="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$version\") | .prerelease")"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$prerelease" = false ]; then
+            echo "::notice::v$version is already released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$prerelease" ]; then
             echo "::error::v$version is already released: raise the version in Cargo.toml first"
             exit 1
           fi
@@ -45,10 +56,41 @@ jobs:
             echo "::error::app/src-tauri/tauri.conf.json has no updater public key yet (see README, Releasing)"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun test
+
+  # Web pages install the editor from a tag of this repository.
+  ui-tag:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag the editor package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ui-v$(jq -er .version package.json)"
+          if [ -n "$(git ls-remote origin "refs/tags/$tag")" ]; then
+            echo "$tag exists"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
 
   build:
-    needs: version
+    needs: [version, test]
+    if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -171,8 +213,56 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          PRERELEASE: ${{ github.event_name != 'push' }}
         run: |
           flags=()
           [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
           gh release create "v$version" out/* --target "$GITHUB_SHA" --title "Vyuha $version" --generate-notes "${flags[@]}"
+
+  # Also when the version was released before, so a merge makes up for a run that missed this. Only a pull request can
+  # change main, and the checks of one opened with this workflow's token wait for "Approve workflows to run" on it.
+  cask:
+    needs: [version, publish]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' &&
+      (needs.publish.result == 'success' || needs.version.outputs.release == 'false') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Open the Homebrew pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view --json tagName --jq .tagName)" != "v$version" ]; then
+            echo "v$version is not the latest release"
+            exit 0
+          fi
+          cask=Casks/vyuha.rb
+          branch="cask-$version"
+          sed -i -E "s/^  version \".*\"$/  version \"$version\"/" "$cask"
+          if git diff --quiet -- "$cask"; then
+            echo "$cask already names $version"
+            exit 0
+          fi
+          if [ -z "$(git ls-remote origin "refs/heads/$branch")" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$(git rev-parse HEAD)" > /dev/null
+          fi
+          # Committed through the API, which signs it: main takes only signed commits.
+          if ! gh api "repos/$GITHUB_REPOSITORY/contents/$cask?ref=$branch" --jq .content | base64 --decode | cmp -s - "$cask"; then
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$cask" \
+              -f branch="$branch" \
+              -f message="Homebrew installs $version" \
+              -f sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$cask?ref=$branch" --jq .sha)" \
+              -f content="$(base64 --wrap=0 "$cask")" > /dev/null
+          fi
+          if [ "$(gh pr list --head "$branch" --json number --jq length)" = 0 ]; then
+            gh pr create --base main --head "$branch" --title "Homebrew installs $version" \
+              --body "[Vyuha $version](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$version) is published: a new Homebrew install starts from it. Its checks start with **Approve workflows to run**."
+          fi

@@ -177,14 +177,24 @@ What has been checked, and what has not:
 
 ## Release
 
-Raise the version in `Cargo.toml` and merge that to `main`, then run
-`release-app` from the Actions tab. It builds all three systems, signs the
-update files, and publishes release `v<version>` with a `latest.json`.
-Installed copies look at the latest release's `latest.json` when they start
-and once a day, and install the update themselves. Then raise `version` in
-`Casks/vyuha.rb` to match, so a new Homebrew install starts from it. To try a
-build first, ask `release-app` for a pre-release: a pre-release is never
-offered to installed copies.
+Raise the version in `Cargo.toml` in a pull request: merging it releases that
+version. On every merge to `main`, `release-app` looks for a version with no
+release yet, builds all three systems, signs the update files, and publishes
+release `v<version>` with a `latest.json`. If a build fails nothing is
+published: re-run the failed jobs. Installed copies look at the latest
+release's `latest.json` when they start and once a day, and install the
+update themselves. The workflow then opens a pull request that raises
+`version` in `Casks/vyuha.rb`. Press **Approve workflows to run** on it, and
+merge it once the checks pass, so a new Homebrew install starts from the
+release.
+
+A merge that raises the version in `package.json` also tags the editor
+package `ui-v<version>`, for the web pages that install it.
+
+To try a build first, run `release-app` from the Actions tab on the pull
+request's branch. Started by hand it always makes a pre-release, which is never
+offered to installed copies. It uses up its version, so raise the version
+again before merging; the workflow fails on `main` if you forget.
 
 Update files are signed with the updater's key: its public half is
 `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`, and the private

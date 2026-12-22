@@ -1,7 +1,7 @@
 # The app built by the release-app workflow (app/, crates/). It updates
 # itself (`auto_updates`), so `brew upgrade` leaves it to that, and `version`
-# decides what a new install starts from: raise it once release v<version> is
-# published. No checksum, as the release is built after this file can name
+# decides what a new install starts from: the workflow opens a pull request
+# raising it once release v<version> is published. No checksum, as the release is built after this file can name
 # it; the download is HTTPS from this repository.
 cask "vyuha" do
   version "0.12.1"
