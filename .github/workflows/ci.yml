@@ -1,7 +1,7 @@
 name: ci
 
-# Required on pull requests to main. The release workflow runs the same
-# checks again on main before it publishes.
+# On pull requests to main; `ci` is required there. The release workflow runs
+# the editor's and the app's tests again on main before it publishes.
 on:
   pull_request:
 
